@@ -343,19 +343,17 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     const input = managerInput.parse(await readJson(request));
     const [targetUser] = await db.select().from(users).where(eq(users.email, input.email.toLowerCase())).limit(1);
     if (!targetUser) return send(response, 409, { error: 'This manager must create an account first using the same email address' });
-    await db.transaction(async (tx) => {
-      await tx.insert(memberships).values({
+    await db.insert(memberships).values({
         organizationId: actor.organizationId, userId: targetUser.id, role: 'manager',
         contactNumber: input.contactNumber, status: 'active',
       }).onConflictDoUpdate({
         target: [memberships.organizationId, memberships.userId],
         set: { role: 'manager', contactNumber: input.contactNumber, status: 'active', updatedAt: new Date() },
-      });
-      await tx.delete(propertyAssignments).where(eq(propertyAssignments.userId, targetUser.id));
-      if (input.propertyIds.length) {
-        await tx.insert(propertyAssignments).values(input.propertyIds.map((propertyId) => ({ userId: targetUser.id, propertyId })));
-      }
     });
+    await db.delete(propertyAssignments).where(eq(propertyAssignments.userId, targetUser.id));
+    if (input.propertyIds.length) {
+      await db.insert(propertyAssignments).values(input.propertyIds.map((propertyId) => ({ userId: targetUser.id, propertyId })));
+    }
     await writeAudit({ actor, action: 'manager.assign', entityType: 'membership', entityId: targetUser.id, requestId, ipAddress, after: input });
     return send(response, 201, { userId: targetUser.id, name: targetUser.name, email: targetUser.email });
   }
@@ -365,30 +363,28 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     const input = occupancyInput.parse(await readJson(request));
     await requirePropertyAccess(actor, input.propertyId);
     const [targetUser] = await db.select().from(users).where(eq(users.email, input.email.toLowerCase())).limit(1);
-    const result = await db.transaction(async (tx) => {
-      if (targetUser) {
-        await tx.insert(memberships).values({
+    if (targetUser) {
+      await db.insert(memberships).values({
           organizationId: actor.organizationId, userId: targetUser.id, role: 'tenant',
           contactNumber: input.contactNumber, status: 'active',
         }).onConflictDoUpdate({
           target: [memberships.organizationId, memberships.userId],
           set: { role: 'tenant', contactNumber: input.contactNumber, status: 'active', updatedAt: new Date() },
-        });
-      }
-      const [occupancy] = await tx.insert(occupancies).values({
+      });
+    }
+    const [occupancy] = await db.insert(occupancies).values({
         organizationId: actor.organizationId, propertyId: input.propertyId, unitId: input.unitId,
         userId: targetUser?.id, occupantType: input.occupantType, displayName: input.displayName,
         email: input.email.toLowerCase(), contactNumber: input.contactNumber,
         startDate: input.startsAt, endDate: input.endsAt,
-      }).returning();
-      const [lease] = await tx.insert(leases).values({
+    }).returning();
+    const [lease] = await db.insert(leases).values({
         occupancyId: occupancy.id, monthlyRentPaise: input.monthlyRentPaise,
         securityDepositPaise: input.securityDepositPaise, startsAt: input.startsAt,
         endsAt: input.endsAt, status: 'active',
-      }).returning();
-      await tx.update(units).set({ occupancyStatus: 'occupied', updatedAt: new Date() }).where(eq(units.id, input.unitId));
-      return { occupancy, lease };
-    });
+    }).returning();
+    await db.update(units).set({ occupancyStatus: 'occupied', updatedAt: new Date() }).where(eq(units.id, input.unitId));
+    const result = { occupancy, lease };
     await writeAudit({ actor, action: 'occupancy.create', entityType: 'occupancy', entityId: result.occupancy.id, requestId, ipAddress, after: result });
     return send(response, 201, result);
   }
@@ -408,8 +404,7 @@ async function route(request: IncomingMessage, response: ServerResponse) {
   if (method === 'POST' && resource === 'tickets' && !id) {
     const input = ticketInput.parse(await readJson(request));
     await requirePropertyAccess(actor, input.propertyId);
-    const created = await db.transaction(async (tx) => {
-      const [ticket] = await tx.insert(tickets).values({
+    const [created] = await db.insert(tickets).values({
         organizationId: actor.organizationId,
         propertyId: input.propertyId,
         unitId: input.unitId,
@@ -417,10 +412,8 @@ async function route(request: IncomingMessage, response: ServerResponse) {
         category: input.category,
         subject: input.subject,
         priority: input.priority,
-      }).returning();
-      await tx.insert(ticketMessages).values({ ticketId: ticket.id, senderUserId: actor.userId, body: input.message });
-      return ticket;
-    });
+    }).returning();
+    await db.insert(ticketMessages).values({ ticketId: created.id, senderUserId: actor.userId, body: input.message });
     await writeAudit({ actor, action: 'ticket.create', entityType: 'ticket', entityId: created.id, requestId, ipAddress, after: created });
     return send(response, 201, created);
   }
@@ -470,34 +463,31 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     const idempotencyKey = String(request.headers['idempotency-key'] ?? '');
     if (idempotencyKey.length < 8) return send(response, 400, { error: 'Idempotency-Key header is required' });
 
-    const result = await db.transaction(async (tx) => {
-      const [payment] = await tx.select().from(paymentSubmissions).where(and(
+    const [payment] = await db.select().from(paymentSubmissions).where(and(
         eq(paymentSubmissions.id, id),
         eq(paymentSubmissions.organizationId, actor.organizationId),
-      )).limit(1);
-      if (!payment) throw Object.assign(new Error('Payment not found'), { status: 404 });
-      await requirePropertyAccess(actor, payment.propertyId);
-      if (payment.status === 'approved') return payment;
-      if (payment.status !== 'pending') throw Object.assign(new Error('Only pending payments can be approved'), { status: 409 });
+    )).limit(1);
+    if (!payment) throw Object.assign(new Error('Payment not found'), { status: 404 });
+    await requirePropertyAccess(actor, payment.propertyId);
+    if (payment.status === 'approved') return send(response, 200, payment);
+    if (payment.status !== 'pending') throw Object.assign(new Error('Only pending payments can be approved'), { status: 409 });
 
-      const [approved] = await tx.update(paymentSubmissions).set({
+    const [result] = await db.update(paymentSubmissions).set({
         status: 'approved',
         reviewedByUserId: actor.userId,
         reviewedAt: new Date(),
         updatedAt: new Date(),
-      }).where(and(eq(paymentSubmissions.id, id), eq(paymentSubmissions.status, 'pending'))).returning();
-      if (!approved) throw Object.assign(new Error('Payment was already reviewed'), { status: 409 });
-      await tx.insert(ledgerEntries).values({
+    }).where(and(eq(paymentSubmissions.id, id), eq(paymentSubmissions.status, 'pending'))).returning();
+    if (!result) throw Object.assign(new Error('Payment was already reviewed'), { status: 409 });
+    await db.insert(ledgerEntries).values({
         organizationId: actor.organizationId,
-        paymentSubmissionId: approved.id,
-        accountCode: `income:${approved.billType}`,
+        paymentSubmissionId: result.id,
+        accountCode: `income:${result.billType}`,
         direction: 'credit',
-        amountPaise: approved.amountPaise,
-        description: `Verified ${approved.billType} payment`,
+        amountPaise: result.amountPaise,
+        description: `Verified ${result.billType} payment`,
         idempotencyKey,
       });
-      return approved;
-    });
     await writeAudit({ actor, action: 'payment.approve', entityType: 'payment_submission', entityId: result.id, requestId, ipAddress, after: result });
     return send(response, 200, result);
   }
