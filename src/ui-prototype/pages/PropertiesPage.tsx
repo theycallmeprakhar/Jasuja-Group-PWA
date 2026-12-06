@@ -14,6 +14,7 @@ import { BRAND } from '../../config/brand';
 import { PROPERTY_MEDIA } from '../../config/media';
 import { PropertyRecord, PropertyType, Role } from '../../mock/types';
 import { PropertyFormInput, useJasujaStore } from '../../state/JasujaStore';
+import { createProperty, getPortfolio, updateProperty as updatePropertyApi } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input, Select } from '../primitives/Input';
@@ -56,8 +57,7 @@ export function PropertiesPage({
     propertyManagers,
     getAssignedManagerForProperty,
     getPropertyCounts,
-    addProperty,
-    updateProperty,
+    hydratePortfolio,
   } = useJasujaStore();
 
   const isBuilder = role === 'builder';
@@ -134,25 +134,25 @@ export function PropertiesPage({
     }));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = editingProperty
-      ? updateProperty(editingProperty.id, form)
-      : addProperty(form);
-
-    if (!res.ok) {
-      setFormError(res.error);
-      return;
-    }
-
-    onToast(
-      editingProperty ? 'Property updated' : 'Property registered',
-      `${res.data.id} · ${res.data.name} saved under ${BRAND.name}.`,
-      'success'
-    );
-    setFormOpen(false);
-    setEditingProperty(null);
     setFormError(null);
+    try {
+      const payload = {
+        name: form.name, propertyType: form.type, address: form.address,
+        landSizeSqFt: Number(form.landSizeSqFt), totalSizeSqFt: Number(form.totalSizeSqFt),
+        parkingAreaSqFt: Number(form.totalParkingAreaSqFt), style: form.style ?? 'slab' as const,
+      };
+      const saved = editingProperty
+        ? await updatePropertyApi(editingProperty.id, payload)
+        : await createProperty(payload);
+      hydratePortfolio(await getPortfolio());
+      onToast(editingProperty ? 'Property updated' : 'Property registered', `${saved.id} · ${saved.name} saved under ${BRAND.name}.`, 'success');
+      setFormOpen(false);
+      setEditingProperty(null);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Unable to save property');
+    }
   };
 
   return (
@@ -498,3 +498,4 @@ export function PropertiesPage({
     </div>
   );
 }
+
