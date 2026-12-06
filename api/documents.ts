@@ -4,11 +4,11 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
 import { get, put } from '@vercel/blob';
-import { auth } from '../src/server/auth';
-import { writeAudit } from '../src/server/audit';
-import { getActor } from '../src/server/authz';
-import { db } from '../src/server/db';
-import { documents } from '../src/server/db/schema';
+import { auth } from '../src/server/auth.js';
+import { writeAudit } from '../src/server/audit.js';
+import { getActor } from '../src/server/authz.js';
+import { db } from '../src/server/db/index.js';
+import { documents } from '../src/server/db/schema.js';
 
 const ALLOWED_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 const MAX_BYTES = 4_000_000;
