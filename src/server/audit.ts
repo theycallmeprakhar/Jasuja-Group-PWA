@@ -1,6 +1,6 @@
-import { db } from './db';
-import { auditLogs } from './db/schema';
-import type { Actor } from './authz';
+import { db } from './db/index.js';
+import { auditLogs } from './db/schema.js';
+import type { Actor } from './authz.js';
 
 export async function writeAudit(input: {
   actor: Actor;
