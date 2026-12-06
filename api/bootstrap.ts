@@ -37,19 +37,16 @@ export default async function bootstrap(request: IncomingMessage, response: Serv
     const [user] = await db.select().from(users).where(eq(users.id, session.user.id)).limit(1);
     if (!user) return send(response, 404, { error: 'Sign up with this email before bootstrapping' });
 
-    const result = await db.transaction(async (tx) => {
-      const [organization] = await tx.insert(organizations).values({
-        name: input.organizationName,
-        city: input.city,
-        timezone: 'Asia/Kolkata',
-      }).returning();
-      await tx.insert(memberships).values({
-        organizationId: organization.id,
-        userId: user.id,
-        role: 'builder',
-        status: 'active',
-      });
-      return organization;
+    const [result] = await db.insert(organizations).values({
+      name: input.organizationName,
+      city: input.city,
+      timezone: 'Asia/Kolkata',
+    }).returning();
+    await db.insert(memberships).values({
+      organizationId: result.id,
+      userId: user.id,
+      role: 'builder',
+      status: 'active',
     });
 
     return send(response, 201, { organizationId: result.id, builderUserId: user.id });
