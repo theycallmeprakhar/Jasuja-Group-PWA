@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
-import { auth } from '../../src/server/auth';
-import { writeAudit } from '../../src/server/audit';
-import { AuthorizationError, getActor, requirePropertyAccess, requireRole } from '../../src/server/authz';
-import { db } from '../../src/server/db';
+import { auth } from '../../src/server/auth.js';
+import { writeAudit } from '../../src/server/audit.js';
+import { AuthorizationError, getActor, requirePropertyAccess, requireRole } from '../../src/server/authz.js';
+import { db } from '../../src/server/db/index.js';
 import {
   floors,
   landAssets,
@@ -22,7 +22,7 @@ import {
   tickets,
   units,
   users,
-} from '../../src/server/db/schema';
+} from '../../src/server/db/schema.js';
 
 type Json = Record<string, unknown> | unknown[];
 
