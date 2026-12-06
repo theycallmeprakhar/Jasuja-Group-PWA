@@ -1,11 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { fromNodeHeaders } from 'better-auth/node';
 import { count, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { auth } from '../src/server/auth';
 import { db } from '../src/server/db';
 import { memberships, organizations, users } from '../src/server/db/schema';
 
 const inputSchema = z.object({
-  email: z.string().email(),
   organizationName: z.string().trim().min(2).max(120).default('Jasuja Group'),
   city: z.string().trim().min(2).max(80).default('Pune'),
 });
@@ -26,16 +27,14 @@ function send(response: ServerResponse, status: number, body: unknown) {
 export default async function bootstrap(request: IncomingMessage, response: ServerResponse) {
   try {
     if (request.method !== 'POST') return send(response, 405, { error: 'Method not allowed' });
-    const suppliedSecret = request.headers['x-bootstrap-secret'];
-    if (!process.env.BOOTSTRAP_SECRET || suppliedSecret !== process.env.BOOTSTRAP_SECRET) {
-      return send(response, 403, { error: 'Invalid bootstrap secret' });
-    }
+    const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
+    if (!session?.user) return send(response, 401, { error: 'Authentication required' });
 
     const [{ value: organizationCount }] = await db.select({ value: count() }).from(organizations);
     if (organizationCount > 0) return send(response, 409, { error: 'Bootstrap has already completed' });
 
     const input = inputSchema.parse(await readJson(request));
-    const [user] = await db.select().from(users).where(eq(users.email, input.email.toLowerCase())).limit(1);
+    const [user] = await db.select().from(users).where(eq(users.id, session.user.id)).limit(1);
     if (!user) return send(response, 404, { error: 'Sign up with this email before bootstrapping' });
 
     const result = await db.transaction(async (tx) => {
