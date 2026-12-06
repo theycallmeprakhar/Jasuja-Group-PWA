@@ -84,9 +84,11 @@ const serviceInput = z.object({
 });
 
 const managerInput = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
   email: z.string().email(),
   contactNumber: z.string().trim().max(30).default(''),
   propertyIds: z.array(z.string().uuid()).default([]),
+  password: z.string().min(8).max(128).optional(),
 });
 
 const occupancyInput = z.object({
@@ -171,8 +173,35 @@ async function visiblePropertyIds(actor: Awaited<ReturnType<typeof authenticated
   return rows.map((row) => row.id);
 }
 
+async function pendingUsersForOrg(actor: Awaited<ReturnType<typeof authenticatedActor>>) {
+  if (actor.role !== 'builder' && actor.role !== 'manager') return [];
+  const [allUsers, orgMembers] = await Promise.all([
+    db.select({
+      userId: users.id,
+      name: users.name,
+      email: users.email,
+      createdAt: users.createdAt,
+    }).from(users),
+    db.select({ userId: memberships.userId })
+      .from(memberships)
+      .where(eq(memberships.organizationId, actor.organizationId)),
+  ]);
+  const memberIds = new Set(orgMembers.map((member) => member.userId));
+  return allUsers
+    .filter((user) => !memberIds.has(user.userId))
+    .map((user) => ({
+      userId: user.userId,
+      name: user.name,
+      email: user.email,
+      createdAt: user.createdAt.toISOString(),
+    }));
+}
+
 async function portfolio(actor: Awaited<ReturnType<typeof authenticatedActor>>) {
-  const propertyIds = await visiblePropertyIds(actor);
+  const [propertyIds, pendingUsers] = await Promise.all([
+    visiblePropertyIds(actor),
+    pendingUsersForOrg(actor),
+  ]);
   if (propertyIds.length === 0) {
     const landRows = actor.role === 'builder'
       ? await db.select().from(landAssets).where(eq(landAssets.organizationId, actor.organizationId))
@@ -181,7 +210,7 @@ async function portfolio(actor: Awaited<ReturnType<typeof authenticatedActor>>) 
       userId: memberships.userId, role: memberships.role, contactNumber: memberships.contactNumber,
       department: memberships.department, name: users.name, email: users.email,
     }).from(memberships).innerJoin(users, eq(users.id, memberships.userId)).where(eq(memberships.organizationId, actor.organizationId));
-    return { actor, properties: [], landAssets: landRows, floors: [], units: [], services: [], payments: [], tickets: [], ticketMessages: [], members: memberRows, assignments: [], occupancies: [], leases: [] };
+    return { actor, properties: [], landAssets: landRows, floors: [], units: [], services: [], payments: [], tickets: [], ticketMessages: [], members: memberRows, pendingUsers, assignments: [], occupancies: [], leases: [] };
   }
 
   const [propertyRows, landRows, floorRows, unitRows, serviceRows, paymentRows, ticketRows, memberRows, assignmentRows, occupancyRows] = await Promise.all([
@@ -207,7 +236,7 @@ async function portfolio(actor: Awaited<ReturnType<typeof authenticatedActor>>) 
   const leaseRows = occupancyRows.length
     ? await db.select().from(leases).where(inArray(leases.occupancyId, occupancyRows.map((item) => item.id)))
     : [];
-  return { actor, properties: propertyRows, landAssets: landRows, floors: floorRows, units: unitRows, services: serviceRows, payments: paymentRows, tickets: ticketRows, ticketMessages: messageRows, members: memberRows, assignments: assignmentRows, occupancies: occupancyRows, leases: leaseRows };
+  return { actor, properties: propertyRows, landAssets: landRows, floors: floorRows, units: unitRows, services: serviceRows, payments: paymentRows, tickets: ticketRows, ticketMessages: messageRows, members: memberRows, pendingUsers, assignments: assignmentRows, occupancies: occupancyRows, leases: leaseRows };
 }
 
 async function route(request: IncomingMessage, response: ServerResponse) {
@@ -341,8 +370,39 @@ async function route(request: IncomingMessage, response: ServerResponse) {
   if (method === 'POST' && resource === 'managers' && !id) {
     requireRole(actor, ['builder']);
     const input = managerInput.parse(await readJson(request));
-    const [targetUser] = await db.select().from(users).where(sql`lower(${users.email}) = ${input.email.trim().toLowerCase()}`).limit(1);
-    if (!targetUser) return send(response, 409, { error: 'This manager must create an account first using the same email address' });
+    const normalizedEmail = input.email.trim().toLowerCase();
+    let [targetUser] = await db.select().from(users).where(sql`lower(${users.email}) = ${normalizedEmail}`).limit(1);
+
+    if (!targetUser) {
+      if (!input.password) {
+        return send(response, 409, {
+          error: 'Enter a temporary password (min 8 characters) to create this manager account, or select a registered account.',
+        });
+      }
+      const displayName = input.name?.trim() || normalizedEmail.split('@')[0];
+      try {
+        await auth.api.signUpEmail({
+          body: {
+            name: displayName,
+            email: normalizedEmail,
+            password: input.password,
+          },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to create manager account';
+        return send(response, 400, { error: message });
+      }
+      [targetUser] = await db.select().from(users).where(sql`lower(${users.email}) = ${normalizedEmail}`).limit(1);
+      if (!targetUser) return send(response, 500, { error: 'Manager user creation did not complete' });
+    } else if (input.name?.trim() && input.name.trim() !== targetUser.name) {
+      const [updatedUser] = await db
+        .update(users)
+        .set({ name: input.name.trim(), updatedAt: new Date() })
+        .where(eq(users.id, targetUser.id))
+        .returning();
+      if (updatedUser) targetUser = updatedUser;
+    }
+
     await db.insert(memberships).values({
         organizationId: actor.organizationId, userId: targetUser.id, role: 'manager',
         contactNumber: input.contactNumber, status: 'active',
@@ -354,7 +414,7 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     if (input.propertyIds.length) {
       await db.insert(propertyAssignments).values(input.propertyIds.map((propertyId) => ({ userId: targetUser.id, propertyId })));
     }
-    await writeAudit({ actor, action: 'manager.assign', entityType: 'membership', entityId: targetUser.id, requestId, ipAddress, after: input });
+    await writeAudit({ actor, action: 'manager.assign', entityType: 'membership', entityId: targetUser.id, requestId, ipAddress, after: { name: targetUser.name, email: targetUser.email, contactNumber: input.contactNumber, propertyIds: input.propertyIds } });
     return send(response, 201, { userId: targetUser.id, name: targetUser.name, email: targetUser.email });
   }
 

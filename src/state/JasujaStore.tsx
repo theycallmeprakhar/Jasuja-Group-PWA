@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import type { PortfolioResponse } from '../services/backendApi';
+import type { PendingUserRecord, PortfolioResponse } from '../services/backendApi';
 import { createServiceRecord, createTicket, replyToTicket, reviewPayment, setTicketStatus, submitPayment } from '../services/backendApi';
 import {
   BUILDER_SUPER_ADMIN_USER,
@@ -174,6 +174,7 @@ interface JasujaStoreContextValue {
   propertyManagers: PropertyManagerRecord[];
   managerAssignments: ManagerPropertyAssignment[];
   occupants: OccupantRecord[];
+  pendingUsers: PendingUserRecord[];
   services: PropertyServicesDataset;
   hydratePortfolio: (portfolio: PortfolioResponse) => void;
 
@@ -274,6 +275,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
   const [propertyManagers, setPropertyManagers] = useState<PropertyManagerRecord[]>([]);
   const [managerAssignments, setManagerAssignments] = useState<ManagerPropertyAssignment[]>([]);
   const [occupants, setOccupants] = useState<OccupantRecord[]>([]);
+  const [pendingUsers, setPendingUsers] = useState<PendingUserRecord[]>([]);
   const [services, setServices] = useState<PropertyServicesDataset>({
     rentAgreements: [], incomeRecords: [], cleaningRecords: [], securityRecords: [],
     propertyTaxRecords: [], visitorParkingRecords: [], electricityRecords: [],
@@ -426,6 +428,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         })),
     }));
     setServices(nextServices);
+    setPendingUsers(portfolio.pendingUsers ?? []);
   }, []);
 
   const persistService = useCallback((
@@ -1743,6 +1746,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       propertyManagers,
       managerAssignments,
       occupants,
+      pendingUsers,
       services,
       hydratePortfolio,
       getAssignedManagerForProperty,
@@ -1791,6 +1795,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       propertyManagers,
       managerAssignments,
       occupants,
+      pendingUsers,
       services,
       hydratePortfolio,
       getAssignedManagerForProperty,

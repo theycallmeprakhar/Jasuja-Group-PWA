@@ -38,6 +38,7 @@ export function TenantsShopkeepersPage({
     properties,
     subProperties,
     occupants,
+    pendingUsers,
     services,
     hydratePortfolio,
     attachRentAgreementPdf,
@@ -129,10 +130,13 @@ export function TenantsShopkeepersPage({
     };
   }, [occupants, visiblePropertyIds, services.rentAgreements]);
 
-  const openOnboardingDrawer = (presetType: OccupantType = 'tenant') => {
+  const openOnboardingDrawer = (
+    presetType: OccupantType = 'tenant',
+    prefill?: { displayName: string; email: string }
+  ) => {
     setOccupantType(presetType);
-    setDisplayName('');
-    setEmail('');
+    setDisplayName(prefill?.displayName ?? '');
+    setEmail(prefill?.email ?? '');
     setContactNumber('+91 98230 ');
     const defaultPropId =
       propertyFilter !== 'all' ? propertyFilter : (visibleProperties[0]?.id ?? '');
@@ -277,6 +281,59 @@ export function TenantsShopkeepersPage({
           <p className="text-xs text-[#64748B] mt-1">Viewable &amp; downloadable</p>
         </Card>
       </div>
+
+      {/* Newly Registered Accounts Waiting for Unit Link */}
+      {pendingUsers.length > 0 && (
+        <Card padding="md" className="border-[#A7F3D0] bg-[#ECFDF5]/50 space-y-3">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-[#0F172A]">
+              Registered Accounts Waiting to Be Linked ({pendingUsers.length})
+            </h2>
+            <p className="text-xs text-[#64748B] mt-0.5">
+              These users signed up on the portal and can now be linked directly to a flat or shop unit.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+            {pendingUsers.map((pending) => (
+              <div
+                key={pending.userId}
+                className="rounded-[12px] bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#0F172A] truncate">{pending.name}</p>
+                  <p className="text-xs text-[#64748B] font-mono truncate">{pending.email}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      openOnboardingDrawer('tenant', {
+                        displayName: pending.name,
+                        email: pending.email,
+                      })
+                    }
+                  >
+                    Link Flat
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() =>
+                      openOnboardingDrawer('shopkeeper', {
+                        displayName: pending.name,
+                        email: pending.email,
+                      })
+                    }
+                  >
+                    Link Shop
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* Filters & Table */}
       <Card padding="none" className="overflow-hidden">
@@ -496,6 +553,30 @@ export function TenantsShopkeepersPage({
                 onSubmit={handleOnboardSubmit}
                 className="flex-1 overflow-y-auto px-6 py-5 space-y-4"
               >
+                {pendingUsers.length > 0 && (
+                  <Select
+                    label="Select Registered Account (optional)"
+                    value={
+                      pendingUsers.find(
+                        (u) => u.email.toLowerCase() === email.trim().toLowerCase()
+                      )?.userId ?? ''
+                    }
+                    onChange={(e) => {
+                      const picked = pendingUsers.find((u) => u.userId === e.target.value);
+                      if (!picked) return;
+                      setDisplayName(picked.name);
+                      setEmail(picked.email);
+                    }}
+                    options={[
+                      { value: '', label: 'Choose a newly signed-up user or enter manually below…' },
+                      ...pendingUsers.map((u) => ({
+                        value: u.userId,
+                        label: `${u.name} (${u.email})`,
+                      })),
+                    ]}
+                  />
+                )}
+
                 {/* Occupant Type Toggle */}
                 <div>
                   <label className="block text-sm font-medium text-[#0F172A] mb-1.5">

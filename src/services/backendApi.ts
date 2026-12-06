@@ -8,6 +8,13 @@ export type BackendActor = {
   role: Role;
 };
 
+export type PendingUserRecord = {
+  userId: string;
+  name: string;
+  email: string;
+  createdAt: string;
+};
+
 export type PortfolioResponse = {
   actor: BackendActor;
   properties: Array<{
@@ -33,6 +40,7 @@ export type PortfolioResponse = {
   tickets: Array<Record<string, unknown>>;
   ticketMessages: Array<Record<string, unknown>>;
   members: Array<Record<string, unknown>>;
+  pendingUsers?: PendingUserRecord[];
   assignments: Array<Record<string, unknown>>;
   occupancies: Array<Record<string, unknown>>;
   leases: Array<Record<string, unknown>>;
@@ -103,7 +111,7 @@ export const reviewPayment = (id: string, decision: 'approve' | 'reject', reject
 export const createTicket = (input: { propertyId: string; unitId?: string | null; category: string; subject: string; priority: 'normal' | 'urgent'; message: string }) => request<Record<string, unknown>>('/api/v1/tickets', { method: 'POST', body: JSON.stringify(input) });
 export const replyToTicket = (id: string, body: string) => request<Record<string, unknown>>(`/api/v1/tickets/${id}/messages`, { method: 'POST', body: JSON.stringify({ body }) });
 export const setTicketStatus = (id: string, status: string) => request<Record<string, unknown>>(`/api/v1/tickets/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
-export const saveManager = (input: { email: string; contactNumber: string; propertyIds: string[] }) => request<Record<string, unknown>>('/api/v1/managers', { method: 'POST', body: JSON.stringify(input) });
+export const saveManager = (input: { name?: string; email: string; contactNumber: string; propertyIds: string[]; password?: string }) => request<Record<string, unknown>>('/api/v1/managers', { method: 'POST', body: JSON.stringify(input) });
 export const createOccupancy = (input: { propertyId: string; unitId: string; occupantType: 'tenant' | 'shopkeeper'; displayName: string; email: string; contactNumber: string; monthlyRentPaise: number; securityDepositPaise: number; startsAt: string; endsAt: string }) => request<Record<string, unknown>>('/api/v1/occupancies', { method: 'POST', body: JSON.stringify(input) });
 
 export function bootstrapOrganization(input: { organizationName: string; city: string }) {

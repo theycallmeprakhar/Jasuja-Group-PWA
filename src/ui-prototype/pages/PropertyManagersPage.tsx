@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
+import { PendingUserRecord } from '../../services/backendApi';
 import { PropertyManagerRecord } from '../../mock/types';
 import { PropertyManagerFormInput, useJasujaStore } from '../../state/JasujaStore';
 import { getPortfolio, saveManager } from '../../services/backendApi';
@@ -34,6 +35,7 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
   const {
     propertyManagers,
     properties,
+    pendingUsers,
     getAssignedPropertyIdsForManager,
     getAssignedManagerForProperty,
     hydratePortfolio,
@@ -43,6 +45,8 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
   const [formOpen, setFormOpen] = useState(false);
   const [editingManager, setEditingManager] = useState<PropertyManagerRecord | null>(null);
   const [form, setForm] = useState<PropertyManagerFormInput>(EMPTY_MANAGER_FORM);
+  const [temporaryPassword, setTemporaryPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const filteredManagers = useMemo(() => {
@@ -66,6 +70,20 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
   const openAdd = () => {
     setEditingManager(null);
     setForm(EMPTY_MANAGER_FORM);
+    setTemporaryPassword('');
+    setFormError(null);
+    setFormOpen(true);
+  };
+
+  const openAddForPendingUser = (pending: PendingUserRecord) => {
+    setEditingManager(null);
+    setForm({
+      name: pending.name,
+      email: pending.email,
+      contactNumber: '',
+      assignedPropertyIds: [],
+    });
+    setTemporaryPassword('');
     setFormError(null);
     setFormOpen(true);
   };
@@ -78,6 +96,7 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
       contactNumber: mgr.contactNumber,
       assignedPropertyIds: getAssignedPropertyIdsForManager(mgr.id),
     });
+    setTemporaryPassword('');
     setFormError(null);
     setFormOpen(true);
   };
@@ -94,11 +113,23 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
     });
   };
 
+  const isExistingRegisteredEmail = useMemo(() => {
+    const normalized = form.email.trim().toLowerCase();
+    return Boolean(normalized) && pendingUsers.some((u) => u.email.toLowerCase() === normalized);
+  }, [form.email, pendingUsers]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setSubmitting(true);
     try {
-      await saveManager({ email: form.email, contactNumber: form.contactNumber, propertyIds: form.assignedPropertyIds });
+      await saveManager({
+        name: form.name.trim(),
+        email: form.email.trim(),
+        contactNumber: form.contactNumber.trim(),
+        propertyIds: form.assignedPropertyIds,
+        ...(temporaryPassword.trim() ? { password: temporaryPassword.trim() } : {}),
+      });
       hydratePortfolio(await getPortfolio());
       onToast(
         editingManager ? 'Property manager updated' : 'Property manager added',
@@ -107,8 +138,11 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
       );
       setFormOpen(false);
       setEditingManager(null);
+      setTemporaryPassword('');
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Unable to save property manager');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -155,6 +189,43 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
+            {!editingManager && pendingUsers.length > 0 && (
+              <div className="rounded-[12px] bg-[#ECFDF5]/60 border border-[#A7F3D0] p-3.5 space-y-2">
+                <p className="text-xs font-semibold text-[#065F46]">
+                  Link a Registered Account (optional)
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {pendingUsers.map((pending) => {
+                    const selected = form.email.trim().toLowerCase() === pending.email.toLowerCase();
+                    return (
+                      <button
+                        key={pending.userId}
+                        type="button"
+                        onClick={() => {
+                          setForm((prev) => ({
+                            ...prev,
+                            name: pending.name,
+                            email: pending.email,
+                          }));
+                          setTemporaryPassword('');
+                        }}
+                        className={`rounded-[10px] border px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-[#047857] border-[#047857] text-white'
+                            : 'bg-white border-[#CBD5E1] text-[#0F172A] hover:border-[#047857]'
+                        }`}
+                      >
+                        <span className="font-semibold">{pending.name}</span>
+                        <span className={`ml-1.5 ${selected ? 'text-white/90' : 'text-[#64748B]'}`}>
+                          ({pending.email})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <Input
                 label="Manager Name *"
@@ -170,6 +241,7 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
                 placeholder="manager@jasujagroup.example"
                 required
+                disabled={Boolean(editingManager)}
               />
               <Input
                 label="Contact Number *"
@@ -180,6 +252,33 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
                 required
               />
             </div>
+
+            {!editingManager && (
+              <div className="max-w-md space-y-1">
+                <Input
+                  label={
+                    isExistingRegisteredEmail
+                      ? 'Temporary Password (Optional — account already registered)'
+                      : 'Temporary Password * (min 8 chars)'
+                  }
+                  type="password"
+                  value={temporaryPassword}
+                  onChange={(e) => setTemporaryPassword(e.target.value)}
+                  minLength={8}
+                  required={!isExistingRegisteredEmail}
+                  placeholder={
+                    isExistingRegisteredEmail
+                      ? 'Leave blank to link existing account'
+                      : 'Set initial password for manager login'
+                  }
+                />
+                <p className="text-[11px] text-[#64748B]">
+                  {isExistingRegisteredEmail
+                    ? 'This email already has a registered account; leave password blank to link it directly.'
+                    : 'Creates the manager login account immediately so they can sign in without registering separately.'}
+                </p>
+              </div>
+            )}
 
             {/* Multi-Property Assignment Selector */}
             <div className="space-y-2.5">
@@ -254,14 +353,48 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
             )}
 
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">
-              <Button variant="secondary" onClick={() => setFormOpen(false)}>
+              <Button variant="secondary" onClick={() => setFormOpen(false)} disabled={submitting}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary">
-                {editingManager ? 'Save Manager & Assignments' : 'Add Property Manager'}
+              <Button type="submit" variant="primary" disabled={submitting}>
+                {submitting
+                  ? 'Saving…'
+                  : editingManager
+                    ? 'Save Manager & Assignments'
+                    : 'Add Property Manager'}
               </Button>
             </div>
           </form>
+        </Card>
+      )}
+
+      {/* Newly Registered Accounts Waiting for Role Assignment */}
+      {pendingUsers.length > 0 && (
+        <Card padding="md" className="border-[#FDE68A] bg-[#FFFBEB]/60 space-y-3">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-[#0F172A]">
+              Registered Accounts Waiting to Be Linked ({pendingUsers.length})
+            </h2>
+            <p className="text-xs text-[#64748B] mt-0.5">
+              These users created an account on the login screen and are not linked to any role or unit yet.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {pendingUsers.map((pending) => (
+              <div
+                key={pending.userId}
+                className="rounded-[12px] bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#0F172A] truncate">{pending.name}</p>
+                  <p className="text-xs text-[#64748B] font-mono truncate">{pending.email}</p>
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => openAddForPendingUser(pending)}>
+                  Assign as Manager
+                </Button>
+              </div>
+            ))}
+          </div>
         </Card>
       )}
 
