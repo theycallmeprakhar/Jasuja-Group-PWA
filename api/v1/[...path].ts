@@ -33,6 +33,8 @@ const propertyInput = z.object({
   landSizeSqFt: z.number().int().nonnegative(),
   totalSizeSqFt: z.number().int().positive(),
   parkingAreaSqFt: z.number().int().nonnegative().default(0),
+  twoWheelerParkingSpaces: z.number().int().nonnegative().default(0),
+  fourWheelerParkingSpaces: z.number().int().nonnegative().default(0),
   style: z.enum(['slab', 'podium_tower', 'stepped']).default('slab'),
   imageKey: z.string().max(80).optional(),
 });

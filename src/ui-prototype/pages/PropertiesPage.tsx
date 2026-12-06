@@ -41,7 +41,8 @@ const EMPTY_FORM: PropertyFormInput = {
   landSizeSqFt: 12000,
   totalSizeSqFt: 28000,
   numberOfFloors: 4,
-  totalParkingAreaSqFt: 4500,
+  twoWheelerParkingSpaces: 0,
+  fourWheelerParkingSpaces: 0,
   assignedManagerId: null,
 };
 
@@ -116,7 +117,8 @@ export function PropertiesPage({
       landSizeSqFt: prop.landSizeSqFt,
       totalSizeSqFt: prop.totalSizeSqFt,
       numberOfFloors: prop.numberOfFloors,
-      totalParkingAreaSqFt: prop.totalParkingAreaSqFt,
+      twoWheelerParkingSpaces: prop.twoWheelerParkingSpaces,
+      fourWheelerParkingSpaces: prop.fourWheelerParkingSpaces,
       assignedManagerId: assignedMgr?.id ?? null,
       style: prop.style,
     });
@@ -141,7 +143,9 @@ export function PropertiesPage({
       const payload = {
         name: form.name, propertyType: form.type, address: form.address,
         landSizeSqFt: Number(form.landSizeSqFt), totalSizeSqFt: Number(form.totalSizeSqFt),
-        parkingAreaSqFt: Number(form.totalParkingAreaSqFt), style: form.style ?? 'slab' as const,
+        twoWheelerParkingSpaces: Number(form.twoWheelerParkingSpaces),
+        fourWheelerParkingSpaces: Number(form.fourWheelerParkingSpaces),
+        style: form.style ?? 'slab' as const,
       };
       const saved = editingProperty
         ? await updatePropertyApi(editingProperty.id, payload)
@@ -270,12 +274,21 @@ export function PropertiesPage({
                 required
               />
               <Input
-                label={`Total Parking Area (${BRAND.areaUnit}) *`}
+                label="2-Wheeler Parking Spaces *"
                 type="number"
                 min={0}
-                step="any"
-                value={form.totalParkingAreaSqFt}
-                onChange={(e) => setForm({ ...form, totalParkingAreaSqFt: Number(e.target.value) })}
+                step={1}
+                value={form.twoWheelerParkingSpaces}
+                onChange={(e) => setForm({ ...form, twoWheelerParkingSpaces: Number(e.target.value) })}
+                required
+              />
+              <Input
+                label="4-Wheeler Parking Spaces *"
+                type="number"
+                min={0}
+                step={1}
+                value={form.fourWheelerParkingSpaces}
+                onChange={(e) => setForm({ ...form, fourWheelerParkingSpaces: Number(e.target.value) })}
                 required
               />
               <Select
@@ -445,9 +458,9 @@ export function PropertiesPage({
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#64748B]">Parking Area</span>
+                        <span className="text-[#64748B]">Parking Spaces</span>
                         <span className="font-mono-num font-medium text-[#0F172A]">
-                          {prop.totalParkingAreaSqFt.toLocaleString('en-IN')} {BRAND.areaUnit}
+                          {prop.twoWheelerParkingSpaces.toLocaleString('en-IN')} 2W · {prop.fourWheelerParkingSpaces.toLocaleString('en-IN')} 4W
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">

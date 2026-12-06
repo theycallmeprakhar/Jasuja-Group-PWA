@@ -61,7 +61,8 @@ export interface PropertyFormInput {
   landSizeSqFt: number;
   totalSizeSqFt: number;
   numberOfFloors: number;
-  totalParkingAreaSqFt: number;
+  twoWheelerParkingSpaces: number;
+  fourWheelerParkingSpaces: number;
   assignedManagerId: string | null;
   style?: BuildingStyle;
 }
@@ -297,7 +298,8 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       landSizeSqFt: property.landSizeSqFt,
       totalSizeSqFt: property.totalSizeSqFt,
       numberOfFloors: floorCount.get(property.id) ?? 0,
-      totalParkingAreaSqFt: property.parkingAreaSqFt,
+      twoWheelerParkingSpaces: property.twoWheelerParkingSpaces ?? 0,
+      fourWheelerParkingSpaces: property.fourWheelerParkingSpaces ?? 0,
       style: property.style as BuildingStyle,
       imageKey: property.imageKey === 'kothrud' || property.imageKey === 'baner' ? property.imageKey : 'sahyadri',
       createdAt: property.createdAt,
@@ -319,6 +321,46 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       floorName: floor.floorName,
       floorSizeSqFt: floor.floorSizeSqFt,
     })));
+    const hydratedParkingSlots: ParkingSlotRecord[] = [];
+    const nextServices: PropertyServicesDataset = {
+      rentAgreements: [], incomeRecords: [], cleaningRecords: [], securityRecords: [],
+      propertyTaxRecords: [], visitorParkingRecords: [], electricityRecords: [],
+      serviceRequests: [], paymentProofs: [], supportTickets: [],
+    };
+    for (const row of portfolio.services) {
+      const module = String(row.module ?? '');
+      const data = row.data as { record?: Record<string, unknown> } | undefined;
+      if (!data?.record) continue;
+      const record = { ...data.record, id: String(row.id) };
+      if (module === 'parking') {
+        hydratedParkingSlots.push({
+          id: String(row.id),
+          propertyId: String(row.propertyId),
+          slotCode: String(data.record.slotCode ?? row.title ?? ''),
+          zone: (data.record.zone as ParkingSlotRecord['zone']) || 'Stilt',
+          vehicleType: (data.record.vehicleType as ParkingSlotRecord['vehicleType']) || '4-Wheeler',
+          areaSqFt: Number(data.record.areaSqFt ?? 0),
+          allocatedSubPropertyId: row.unitId
+            ? String(row.unitId)
+            : ((data.record.allocatedSubPropertyId as string | null) ?? null),
+        });
+      }
+      else if (module === 'rent-agreement') nextServices.rentAgreements.push(record as RentAgreementRecord);
+      else if (module === 'income') nextServices.incomeRecords.push(record as IncomeRecord);
+      else if (module === 'cleaning') nextServices.cleaningRecords.push(record as CleaningRecord);
+      else if (module === 'security') nextServices.securityRecords.push(record as SecurityRecord);
+      else if (module === 'property-tax') nextServices.propertyTaxRecords.push(record as PropertyTaxRecord);
+      else if (module === 'visitor-parking') nextServices.visitorParkingRecords.push(record as VisitorParkingRecord);
+      else if (module === 'electricity') nextServices.electricityRecords.push(record as ElectricityRecord);
+      else if (module === 'service-request') nextServices.serviceRequests.push(record as ServiceRequestRecord);
+    }
+    const parkingSlotByUnitId = new Map<string, string>();
+    for (const slot of hydratedParkingSlots) {
+      if (slot.allocatedSubPropertyId && !parkingSlotByUnitId.has(slot.allocatedSubPropertyId)) {
+        parkingSlotByUnitId.set(slot.allocatedSubPropertyId, slot.id);
+      }
+    }
+    setParkingSlots(hydratedParkingSlots);
     setSubProperties(portfolio.units.map((unit) => ({
       id: unit.id,
       type: unit.unitType,
@@ -329,8 +371,8 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       builtUpAreaSqFt: unit.builtUpAreaSqFt,
       balconyAvailable: unit.balconyAreaSqFt > 0,
       balconyAreaSqFt: unit.balconyAreaSqFt,
-      parkingAvailable: false,
-      parkingSlotId: null,
+      parkingAvailable: parkingSlotByUnitId.has(unit.id),
+      parkingSlotId: parkingSlotByUnitId.get(unit.id) ?? null,
       occupancyStatus: unit.occupancyStatus === 'occupied' ? 'occupied' : 'vacant',
     })));
     setPropertyManagers(portfolio.members
@@ -363,25 +405,6 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         createdAt: String(occupancy.createdAt),
       };
     }));
-    const nextServices: PropertyServicesDataset = {
-      rentAgreements: [], incomeRecords: [], cleaningRecords: [], securityRecords: [],
-      propertyTaxRecords: [], visitorParkingRecords: [], electricityRecords: [],
-      serviceRequests: [], paymentProofs: [], supportTickets: [],
-    };
-    for (const row of portfolio.services) {
-      const module = String(row.module ?? '');
-      const data = row.data as { record?: Record<string, unknown> } | undefined;
-      if (!data?.record) continue;
-      const record = { ...data.record, id: String(row.id) };
-      if (module === 'rent-agreement') nextServices.rentAgreements.push(record as RentAgreementRecord);
-      else if (module === 'income') nextServices.incomeRecords.push(record as IncomeRecord);
-      else if (module === 'cleaning') nextServices.cleaningRecords.push(record as CleaningRecord);
-      else if (module === 'security') nextServices.securityRecords.push(record as SecurityRecord);
-      else if (module === 'property-tax') nextServices.propertyTaxRecords.push(record as PropertyTaxRecord);
-      else if (module === 'visitor-parking') nextServices.visitorParkingRecords.push(record as VisitorParkingRecord);
-      else if (module === 'electricity') nextServices.electricityRecords.push(record as ElectricityRecord);
-      else if (module === 'service-request') nextServices.serviceRequests.push(record as ServiceRequestRecord);
-    }
     nextServices.paymentProofs = portfolio.payments.map((row) => ({
       id: String(row.id),
       propertyId: String(row.propertyId),
@@ -549,8 +572,17 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
     if (!Number.isInteger(input.numberOfFloors) || input.numberOfFloors < 1) {
       return 'Number of floors must be a whole number of at least 1.';
     }
-    if (input.totalParkingAreaSqFt < 0 || Number.isNaN(input.totalParkingAreaSqFt)) {
-      return 'Total parking area must be 0 or a positive value in sq. ft.';
+    if (
+      !Number.isInteger(input.twoWheelerParkingSpaces) ||
+      input.twoWheelerParkingSpaces < 0
+    ) {
+      return '2-wheeler parking spaces must be a whole number of 0 or more.';
+    }
+    if (
+      !Number.isInteger(input.fourWheelerParkingSpaces) ||
+      input.fourWheelerParkingSpaces < 0
+    ) {
+      return '4-wheeler parking spaces must be a whole number of 0 or more.';
     }
     const dupName = properties.some(
       (p) => p.id !== editingId && p.name.trim().toLowerCase() === name.toLowerCase()
@@ -588,7 +620,8 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         landSizeSqFt: Number(input.landSizeSqFt),
         totalSizeSqFt: Number(input.totalSizeSqFt),
         numberOfFloors: Number(input.numberOfFloors),
-        totalParkingAreaSqFt: Number(input.totalParkingAreaSqFt),
+        twoWheelerParkingSpaces: Number(input.twoWheelerParkingSpaces),
+        fourWheelerParkingSpaces: Number(input.fourWheelerParkingSpaces),
         style: input.style ?? defaultStyleForType(input.type),
         imageKey: defaultImageForType(input.type),
         createdAt: todayISO(),
@@ -637,7 +670,8 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         landSizeSqFt: Number(input.landSizeSqFt),
         totalSizeSqFt: Number(input.totalSizeSqFt),
         numberOfFloors: Number(input.numberOfFloors),
-        totalParkingAreaSqFt: Number(input.totalParkingAreaSqFt),
+        twoWheelerParkingSpaces: Number(input.twoWheelerParkingSpaces),
+        fourWheelerParkingSpaces: Number(input.fourWheelerParkingSpaces),
         style: input.style ?? existing.style,
       };
 

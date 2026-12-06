@@ -63,7 +63,8 @@ export type PropertyRecord = {
   landSizeSqFt: number;
   totalSizeSqFt: number;
   numberOfFloors: number;
-  totalParkingAreaSqFt: number;
+  twoWheelerParkingSpaces: number;
+  fourWheelerParkingSpaces: number;
   style: BuildingStyle;
   imageKey: 'sahyadri' | 'kothrud' | 'baner';
   createdAt: string;

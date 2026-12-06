@@ -125,6 +125,8 @@ export const properties = pgTable(
     landSizeSqFt: integer('land_size_sq_ft').notNull(),
     totalSizeSqFt: integer('total_size_sq_ft').notNull(),
     parkingAreaSqFt: integer('parking_area_sq_ft').notNull().default(0),
+    twoWheelerParkingSpaces: integer('two_wheeler_parking_spaces').notNull().default(0),
+    fourWheelerParkingSpaces: integer('four_wheeler_parking_spaces').notNull().default(0),
     style: text('style').notNull().default('slab'),
     imageKey: text('image_key'),
     ...timestamps,

@@ -10,6 +10,10 @@
     {
       "source": "/api/auth/:authPath*",
       "destination": "/api/auth?authPath=:authPath*"
+    },
+    {
+      "source": "/api/v1/:v1Path*",
+      "destination": "/api/v1?v1Path=:v1Path*"
     }
   ],
   "headers": [

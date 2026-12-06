@@ -19,7 +19,8 @@ export type PortfolioResponse = {
   actor: BackendActor;
   properties: Array<{
     id: string; organizationId: string; name: string; propertyType: string; address: string;
-    landSizeSqFt: number; totalSizeSqFt: number; parkingAreaSqFt: number; style: string;
+    landSizeSqFt: number; totalSizeSqFt: number; parkingAreaSqFt: number;
+    twoWheelerParkingSpaces: number; fourWheelerParkingSpaces: number; style: string;
     imageKey: string | null; createdAt: string;
   }>;
   landAssets: Array<{
@@ -66,7 +67,8 @@ export function getPortfolio() {
 
 export type PropertyPayload = {
   name: string; propertyType: 'residential' | 'commercial' | 'mixed-use'; address: string;
-  landSizeSqFt: number; totalSizeSqFt: number; parkingAreaSqFt: number;
+  landSizeSqFt: number; totalSizeSqFt: number;
+  twoWheelerParkingSpaces: number; fourWheelerParkingSpaces: number;
   style: 'slab' | 'podium_tower' | 'stepped'; imageKey?: string;
 };
 

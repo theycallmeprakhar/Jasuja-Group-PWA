@@ -263,12 +263,12 @@ export function PropertyDetailPage({
           <p className="text-[11px] text-[#64748B]">Derived from floors</p>
         </Card>
         <Card padding="sm">
-          <p className="text-xs text-[#64748B]">Parking Area</p>
+          <p className="text-xs text-[#64748B]">Parking Spaces</p>
           <p className="font-mono-num text-lg font-semibold text-[#0F172A] mt-1">
-            {property.totalParkingAreaSqFt.toLocaleString('en-IN')}
+            {(property.twoWheelerParkingSpaces + property.fourWheelerParkingSpaces).toLocaleString('en-IN')}
           </p>
           <p className="text-[11px] text-[#64748B]">
-            {BRAND.areaUnit} · {allocatedCount}/{propertyParking.length} bays
+            {property.twoWheelerParkingSpaces} 2W · {property.fourWheelerParkingSpaces} 4W
           </p>
         </Card>
       </div>
@@ -629,9 +629,9 @@ export function PropertyDetailPage({
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="rounded-[12px] bg-[#F8FAFC] border border-[#E2E8F0] p-3">
-                <p className="text-[#64748B]">Total Area</p>
+                <p className="text-[#64748B]">Parking Spaces</p>
                 <p className="font-mono-num text-sm font-semibold text-[#0F172A] mt-0.5">
-                  {property.totalParkingAreaSqFt.toLocaleString('en-IN')} {BRAND.areaUnit}
+                  {property.twoWheelerParkingSpaces.toLocaleString('en-IN')} 2W · {property.fourWheelerParkingSpaces.toLocaleString('en-IN')} 4W
                 </p>
               </div>
               <div className="rounded-[12px] bg-[#F8FAFC] border border-[#E2E8F0] p-3">

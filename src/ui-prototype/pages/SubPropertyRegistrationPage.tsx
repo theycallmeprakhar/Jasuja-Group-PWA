@@ -11,7 +11,7 @@ import {
 import { BRAND } from '../../config/brand';
 import { SubPropertyRecord, SubPropertyType } from '../../mock/types';
 import { SubPropertyFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { createUnit, getPortfolio, updateUnit as updateUnitApi } from '../../services/backendApi';
+import { createServiceRecord, createUnit, getPortfolio, updateServiceRecord, updateUnit as updateUnitApi } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input, Select } from '../primitives/Input';
@@ -65,6 +65,10 @@ export function SubPropertyFormPanel({
     parkingSlotId: editingUnit?.parkingSlotId ?? null,
     occupancyStatus: editingUnit?.occupancyStatus ?? 'vacant',
   });
+  const [newParkingCode, setNewParkingCode] = useState('');
+  const [newParkingZone, setNewParkingZone] = useState<'Basement' | 'Stilt' | 'Open'>('Stilt');
+  const [newParkingVehicleType, setNewParkingVehicleType] = useState<'4-Wheeler' | '2-Wheeler' | 'EV Bay'>('4-Wheeler');
+  const [creatingNewParking, setCreatingNewParking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const availableFloors = useMemo(
@@ -118,6 +122,24 @@ export function SubPropertyFormPanel({
     };
 
     setError(null);
+    const trimmedNewCode = newParkingCode.trim().toUpperCase();
+    const shouldCreateParkingSlot =
+      payload.parkingAvailable && !payload.parkingSlotId;
+
+    if (shouldCreateParkingSlot) {
+      if (!trimmedNewCode) {
+        setError('Enter a parking slot code (or select an existing parking slot) when Parking Available is checked.');
+        return;
+      }
+      const dupSlot = parkingSlots.some(
+        (s) => s.propertyId === payload.propertyId && s.slotCode.toUpperCase() === trimmedNewCode
+      );
+      if (dupSlot) {
+        setError(`Parking slot "${trimmedNewCode}" already exists for this property.`);
+        return;
+      }
+    }
+
     try {
       const apiPayload = {
         propertyId: payload.propertyId, floorId: payload.floorId, unitType: payload.type,
@@ -128,6 +150,61 @@ export function SubPropertyFormPanel({
       const saved = editingUnit
         ? await updateUnitApi(editingUnit.id, apiPayload)
         : await createUnit(apiPayload);
+
+      const previousSlotId = editingUnit?.parkingSlotId ?? null;
+      const nextSlotId = payload.parkingAvailable ? payload.parkingSlotId : null;
+
+      if (previousSlotId && previousSlotId !== nextSlotId) {
+        const previousSlot = parkingSlots.find((s) => s.id === previousSlotId);
+        if (previousSlot) {
+          await updateServiceRecord(previousSlot.id, {
+            propertyId: previousSlot.propertyId,
+            unitId: null,
+            module: 'parking',
+            status: 'available',
+            title: previousSlot.slotCode,
+            effectiveAt: new Date().toISOString(),
+            data: { record: { ...previousSlot, allocatedSubPropertyId: null } },
+          });
+        }
+      }
+
+      if (payload.parkingAvailable) {
+        if (nextSlotId && nextSlotId !== previousSlotId) {
+          const targetSlot = parkingSlots.find((s) => s.id === nextSlotId);
+          if (targetSlot) {
+            await updateServiceRecord(targetSlot.id, {
+              propertyId: targetSlot.propertyId,
+              unitId: saved.id,
+              module: 'parking',
+              status: 'allocated',
+              title: targetSlot.slotCode,
+              effectiveAt: new Date().toISOString(),
+              data: { record: { ...targetSlot, allocatedSubPropertyId: saved.id } },
+            });
+          }
+        } else if (!nextSlotId && trimmedNewCode) {
+          await createServiceRecord({
+            propertyId: payload.propertyId,
+            unitId: saved.id,
+            module: 'parking',
+            status: 'allocated',
+            title: trimmedNewCode,
+            effectiveAt: new Date().toISOString(),
+            data: {
+              record: {
+                propertyId: payload.propertyId,
+                slotCode: trimmedNewCode,
+                zone: newParkingZone,
+                vehicleType: newParkingVehicleType,
+                areaSqFt: 120,
+                allocatedSubPropertyId: saved.id,
+              },
+            },
+          });
+        }
+      }
+
       hydratePortfolio(await getPortfolio());
       onSaved({ ...payload, id: saved.id }, Boolean(editingUnit));
     } catch (error) {
@@ -286,40 +363,80 @@ export function SubPropertyFormPanel({
               <input
                 type="checkbox"
                 checked={form.parkingAvailable}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  const defaultSlotId = checked ? selectableParkingSlots[0]?.id ?? null : null;
+                  setCreatingNewParking(checked && selectableParkingSlots.length === 0);
                   setForm((prev) => ({
                     ...prev,
-                    parkingAvailable: e.target.checked,
-                    parkingSlotId: e.target.checked
-                      ? selectableParkingSlots[0]?.id ?? null
-                      : null,
-                  }))
-                }
+                    parkingAvailable: checked,
+                    parkingSlotId: defaultSlotId,
+                  }));
+                }}
                 className="w-4 h-4 accent-[#047857]"
               />
               <span>Parking Available</span>
             </label>
           </div>
 
-          {form.parkingAvailable && (
+          {form.parkingAvailable && selectableParkingSlots.length > 0 && (
             <Select
               label="Parking Allocation *"
-              value={form.parkingSlotId ?? ''}
-              onChange={(e) =>
-                setForm((prev) => ({ ...prev, parkingSlotId: e.target.value || null }))
-              }
-              options={
-                selectableParkingSlots.length === 0
-                  ? [{ value: '', label: 'No unallocated parking slots in this property' }]
-                  : [
-                      { value: '', label: 'Select a parking slot...' },
-                      ...selectableParkingSlots.map((s) => ({
-                        value: s.id,
-                        label: `${s.slotCode} · ${s.zone} (${s.vehicleType})`,
-                      })),
-                    ]
-              }
+              value={creatingNewParking ? '__new__' : (form.parkingSlotId ?? '')}
+              onChange={(e) => {
+                if (e.target.value === '__new__') {
+                  setCreatingNewParking(true);
+                  setForm((prev) => ({ ...prev, parkingSlotId: null }));
+                } else {
+                  setCreatingNewParking(false);
+                  setForm((prev) => ({ ...prev, parkingSlotId: e.target.value || null }));
+                }
+              }}
+              options={[
+                { value: '', label: 'Select a parking slot...' },
+                ...selectableParkingSlots.map((s) => ({
+                  value: s.id,
+                  label: `${s.slotCode} · ${s.zone} (${s.vehicleType})`,
+                })),
+                { value: '__new__', label: '+ Create & allocate a new parking bay...' },
+              ]}
             />
+          )}
+
+          {form.parkingAvailable && (selectableParkingSlots.length === 0 || creatingNewParking) && (
+            <>
+              <Input
+                label="New Parking Slot Code *"
+                value={newParkingCode}
+                onChange={(e) => setNewParkingCode(e.target.value)}
+                placeholder={form.unitNumber ? `e.g. P-${form.unitNumber}` : 'e.g. P-102'}
+                required
+              />
+              <Select
+                label="Vehicle Type"
+                value={newParkingVehicleType}
+                onChange={(e) =>
+                  setNewParkingVehicleType(e.target.value as '4-Wheeler' | '2-Wheeler' | 'EV Bay')
+                }
+                options={[
+                  { value: '4-Wheeler', label: '4-Wheeler' },
+                  { value: '2-Wheeler', label: '2-Wheeler' },
+                  { value: 'EV Bay', label: 'EV Bay' },
+                ]}
+              />
+              <Select
+                label="Parking Zone"
+                value={newParkingZone}
+                onChange={(e) =>
+                  setNewParkingZone(e.target.value as 'Basement' | 'Stilt' | 'Open')
+                }
+                options={[
+                  { value: 'Stilt', label: 'Stilt' },
+                  { value: 'Basement', label: 'Basement' },
+                  { value: 'Open', label: 'Open' },
+                ]}
+              />
+            </>
           )}
         </div>
 

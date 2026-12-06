@@ -1,0 +1,2 @@
+ALTER TABLE "properties" ADD COLUMN "two_wheeler_parking_spaces" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "properties" ADD COLUMN "four_wheeler_parking_spaces" integer DEFAULT 0 NOT NULL;

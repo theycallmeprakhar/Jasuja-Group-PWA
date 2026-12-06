@@ -24,6 +24,7 @@ import {
   ServiceModuleKey,
   UserRecord,
 } from '../../mock/types';
+import { createServiceRecord, getPortfolio, updateServiceRecord } from '../../services/backendApi';
 import { useJasujaStore } from '../../state/JasujaStore';
 import { readFileAsDataUrl } from '../../utils/documentHelpers';
 import { AgreementPdfModal } from '../primitives/AgreementPdfModal';
@@ -103,7 +104,7 @@ export function ServicesModulePage({
     subProperties,
     parkingSlots,
     services,
-    addParkingSlot,
+    hydratePortfolio,
     addRentAgreement,
     attachRentAgreementPdf,
     addIncomeRecord,
@@ -204,7 +205,7 @@ export function ServicesModulePage({
     const propId = defaultFormPropId;
     const firstUnit = subProperties.find((u) => u.propertyId === propId)?.id ?? '';
     setFormPropId(propId);
-    setFormUnitId(service === 'property-tax' ? '' : firstUnit);
+    setFormUnitId(service === 'property-tax' || service === 'parking' ? '' : firstUnit);
     setFormError(null);
     setAgreementPdfDraft(null);
     setFTextA('');
@@ -264,7 +265,7 @@ export function ServicesModulePage({
     }
   };
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
@@ -328,15 +329,37 @@ export function ServicesModulePage({
       if (!res.ok) return setFormError(res.error);
       onToast('Security record added', `${res.data.id} · ${res.data.postName}`, 'success');
     } else if (service === 'parking') {
-      const res = addParkingSlot({
-        propertyId: formPropId,
-        slotCode: fTextA,
-        zone: (fSelectA as 'Basement' | 'Stilt' | 'Open') || 'Stilt',
-        vehicleType: (fSelectB as '4-Wheeler' | '2-Wheeler' | 'EV Bay') || '4-Wheeler',
-        areaSqFt: Number(fNumA),
-      });
-      if (!res.ok) return setFormError(res.error);
-      onToast('Parking slot added', `${res.data.slotCode} registered under ${propertyName(res.data.propertyId)}.`, 'success');
+      const slotCode = fTextA.trim().toUpperCase();
+      if (!formPropId || !slotCode) return setFormError('Property and parking slot code are required.');
+      const dupSlot = parkingSlots.some(
+        (s) => s.propertyId === formPropId && s.slotCode.toUpperCase() === slotCode
+      );
+      if (dupSlot) return setFormError(`Parking slot ${slotCode} already exists in this property.`);
+      try {
+        await createServiceRecord({
+          propertyId: formPropId,
+          unitId: formUnitId || null,
+          module: 'parking',
+          status: formUnitId ? 'allocated' : 'available',
+          title: slotCode,
+          amountPaise: null,
+          effectiveAt: new Date().toISOString(),
+          data: {
+            record: {
+              propertyId: formPropId,
+              slotCode,
+              zone: (fSelectA as 'Basement' | 'Stilt' | 'Open') || 'Stilt',
+              vehicleType: (fSelectB as '4-Wheeler' | '2-Wheeler' | 'EV Bay') || '4-Wheeler',
+              areaSqFt: Number(fNumA) || 0,
+              allocatedSubPropertyId: formUnitId || null,
+            },
+          },
+        });
+        hydratePortfolio(await getPortfolio());
+        onToast('Parking bay saved', `${slotCode} registered under ${propertyName(formPropId)}.`, 'success');
+      } catch (err) {
+        return setFormError(err instanceof Error ? err.message : 'Unable to save parking bay');
+      }
     } else if (service === 'property-tax') {
       const res = addPropertyTaxRecord({
         propertyId: formPropId,
@@ -905,12 +928,23 @@ export function ServicesModulePage({
                     ]}
                   />
                   <Input
-                    label={`Bay Area (${BRAND.areaUnit}) *`}
+                    label={`Bay Area (${BRAND.areaUnit})`}
                     type="number"
-                    min={1}
+                    min={0}
                     value={fNumA}
                     onChange={(e) => setFNumA(Number(e.target.value))}
-                    required
+                  />
+                  <Select
+                    label="Allocate to Flat / Shop (Optional)"
+                    value={formUnitId}
+                    onChange={(e) => setFormUnitId(e.target.value)}
+                    options={[
+                      { value: '', label: 'Unallocated (Available)' },
+                      ...formPropUnits.map((u) => ({
+                        value: u.id,
+                        label: `${u.type === 'flat' ? 'Flat' : 'Shop'} ${u.unitNumber}`,
+                      })),
+                    ]}
                   />
                 </>
               )}
@@ -1419,18 +1453,30 @@ export function ServicesModulePage({
       {service === 'parking' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Card padding="sm">
-              <p className="text-xs text-[#64748B]">Total Parking Area</p>
-              <p className="font-mono-num text-xl font-semibold text-[#0F172A] mt-1">
-                {scopedProperties
-                  .filter(
-                    (p) => effectivePropertyFilter === 'all' || p.id === effectivePropertyFilter
-                  )
-                  .reduce((sum, p) => sum + p.totalParkingAreaSqFt, 0)
-                  .toLocaleString('en-IN')}{' '}
-                <span className="text-xs font-normal text-[#64748B]">{BRAND.areaUnit}</span>
-              </p>
-            </Card>
+            {(() => {
+              const matchingProps = scopedProperties.filter(
+                (p) => effectivePropertyFilter === 'all' || p.id === effectivePropertyFilter
+              );
+              const twoWheelerTotal = matchingProps.reduce(
+                (sum, p) => sum + p.twoWheelerParkingSpaces,
+                0
+              );
+              const fourWheelerTotal = matchingProps.reduce(
+                (sum, p) => sum + p.fourWheelerParkingSpaces,
+                0
+              );
+              return (
+                <Card padding="sm">
+                  <p className="text-xs text-[#64748B]">Total Parking Spaces</p>
+                  <p className="font-mono-num text-xl font-semibold text-[#0F172A] mt-1">
+                    {(twoWheelerTotal + fourWheelerTotal).toLocaleString('en-IN')}{' '}
+                    <span className="text-xs font-normal text-[#64748B]">
+                      ({twoWheelerTotal} 2W · {fourWheelerTotal} 4W)
+                    </span>
+                  </p>
+                </Card>
+              );
+            })()}
             <Card padding="sm">
               <p className="text-xs text-[#64748B]">Allocated Parking Bays</p>
               <p className="font-mono-num text-xl font-semibold text-[#047857] mt-1">
@@ -1480,7 +1526,56 @@ export function ServicesModulePage({
                           {slot.areaSqFt.toLocaleString('en-IN')}
                         </td>
                         <td className="py-3 px-4">
-                          {slot.allocatedSubPropertyId ? (
+                          {canManageServices ? (
+                            <select
+                              aria-label={`Allocate ${slot.slotCode}`}
+                              value={slot.allocatedSubPropertyId ?? ''}
+                              onChange={async (e) => {
+                                const nextUnitId = e.target.value || null;
+                                try {
+                                  await updateServiceRecord(slot.id, {
+                                    propertyId: slot.propertyId,
+                                    unitId: nextUnitId,
+                                    module: 'parking',
+                                    status: nextUnitId ? 'allocated' : 'available',
+                                    title: slot.slotCode,
+                                    amountPaise: null,
+                                    effectiveAt: new Date().toISOString(),
+                                    data: {
+                                      record: {
+                                        ...slot,
+                                        allocatedSubPropertyId: nextUnitId,
+                                      },
+                                    },
+                                  });
+                                  hydratePortfolio(await getPortfolio());
+                                  onToast(
+                                    nextUnitId ? 'Parking allocated' : 'Parking unallocated',
+                                    nextUnitId
+                                      ? `${slot.slotCode} assigned to ${subPropertyLabel(nextUnitId)}.`
+                                      : `${slot.slotCode} marked as available.`,
+                                    'success'
+                                  );
+                                } catch (err) {
+                                  onToast(
+                                    'Allocation failed',
+                                    err instanceof Error ? err.message : 'Unable to update parking allocation',
+                                    'error'
+                                  );
+                                }
+                              }}
+                              className="min-h-[36px] rounded-[8px] border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] focus:border-[#047857] focus:outline-none"
+                            >
+                              <option value="">Available (Unallocated)</option>
+                              {subProperties
+                                .filter((u) => u.propertyId === slot.propertyId)
+                                .map((u) => (
+                                  <option key={u.id} value={u.id}>
+                                    {u.type === 'flat' ? 'Flat' : 'Shop'} {u.unitNumber}
+                                  </option>
+                                ))}
+                            </select>
+                          ) : slot.allocatedSubPropertyId ? (
                             <Badge
                               label={subPropertyLabel(slot.allocatedSubPropertyId)}
                               tone="success"
