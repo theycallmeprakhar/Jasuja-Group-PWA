@@ -24,6 +24,7 @@ import { BRAND } from '../../config/brand';
 import { deriveBuildingScene } from '../../mock/data';
 import { FloorRecord, Role, ServiceModuleKey } from '../../mock/types';
 import { FloorFormInput, useJasujaStore } from '../../state/JasujaStore';
+import { createFloor, getPortfolio, updateFloor as updateFloorApi } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input } from '../primitives/Input';
@@ -70,8 +71,7 @@ export function PropertyDetailPage({
     parkingSlots,
     getAssignedManagerForProperty,
     getFloorCounts,
-    addFloor,
-    updateFloor,
+    hydratePortfolio,
   } = useJasujaStore();
 
   const isBuilder = role === 'builder';
@@ -167,23 +167,20 @@ export function PropertyDetailPage({
     setFloorFormOpen(true);
   };
 
-  const handleFloorSubmit = (e: React.FormEvent) => {
+  const handleFloorSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = editingFloor
-      ? updateFloor(editingFloor.id, floorForm)
-      : addFloor(floorForm);
-    if (!res.ok) {
-      setFloorError(res.error);
-      return;
-    }
-    onToast(
-      editingFloor ? 'Floor updated' : 'Floor registered',
-      `${res.data.id} · ${res.data.floorName} saved in ${property.name}.`,
-      'success'
-    );
-    setFloorFormOpen(false);
-    setEditingFloor(null);
     setFloorError(null);
+    try {
+      const saved = editingFloor
+        ? await updateFloorApi(editingFloor.id, floorForm)
+        : await createFloor(floorForm);
+      hydratePortfolio(await getPortfolio());
+      onToast(editingFloor ? 'Floor updated' : 'Floor registered', `${saved.id} · ${saved.floorName} saved in ${property.name}.`, 'success');
+      setFloorFormOpen(false);
+      setEditingFloor(null);
+    } catch (error) {
+      setFloorError(error instanceof Error ? error.message : 'Unable to save floor');
+    }
   };
 
   const selectedUnitRecord = selectedUnit3D
@@ -686,3 +683,4 @@ export function PropertyDetailPage({
     </div>
   );
 }
+
