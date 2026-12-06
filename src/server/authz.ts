@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
-import { db } from './db';
-import { memberships, propertyAssignments } from './db/schema';
+import { db } from './db/index.js';
+import { memberships, propertyAssignments } from './db/schema.js';
 
 export type AppRole = 'builder' | 'manager' | 'tenant' | 'staff';
 
