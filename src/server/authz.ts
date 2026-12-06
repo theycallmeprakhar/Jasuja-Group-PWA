@@ -4,6 +4,12 @@ import { memberships, occupancies, propertyAssignments, users } from './db/schem
 
 export type AppRole = 'builder' | 'manager' | 'tenant' | 'staff';
 
+export const SUPER_ADMIN_EMAIL = 'simgaoptimaind@gmail.com';
+
+export function isSuperAdminEmail(email?: string | null): boolean {
+  return email?.trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+}
+
 export type Actor = {
   userId: string;
   organizationId: string;
@@ -30,8 +36,22 @@ export async function getActor(userId: string, organizationId?: string): Promise
     .limit(1);
 
   let actor: { userId: string; organizationId: string; role: AppRole } | undefined = rows[0];
+  const [userRow] = await db
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+
+  if (actor && actor.role !== 'builder' && isSuperAdminEmail(userRow?.email)) {
+    await db
+      .update(memberships)
+      .set({ role: 'builder', status: 'active', updatedAt: new Date() })
+      .where(and(eq(memberships.organizationId, actor.organizationId), eq(memberships.userId, userId)));
+    actor = { ...actor, role: 'builder' };
+  }
+
   if (!actor) {
-    actor = await claimPendingOccupancyMembership(userId, organizationId);
+    actor = await claimPendingOccupancyMembership(userId, userRow?.email, organizationId);
   }
   if (!actor || !['builder', 'manager', 'tenant', 'staff'].includes(actor.role)) {
     throw new AuthorizationError('No active organization membership');
@@ -43,15 +63,13 @@ export async function getActor(userId: string, organizationId?: string): Promise
  * Links a newly registered tenant/shopkeeper account to any pre-created occupancy
  * matching their email address and activates their tenant organization membership.
  */
-async function claimPendingOccupancyMembership(userId: string, organizationId?: string) {
-  const [user] = await db
-    .select({ id: users.id, email: users.email })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-
-  const normalizedEmail = user?.email?.trim().toLowerCase();
-  if (!normalizedEmail) return undefined;
+async function claimPendingOccupancyMembership(
+  userId: string,
+  userEmail?: string | null,
+  organizationId?: string,
+) {
+  const normalizedEmail = userEmail?.trim().toLowerCase();
+  if (!normalizedEmail || isSuperAdminEmail(normalizedEmail)) return undefined;
 
   const [matchedOccupancy] = await db
     .select({

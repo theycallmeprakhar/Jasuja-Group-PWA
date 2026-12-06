@@ -5,7 +5,7 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
 import { auth } from '../../src/server/auth.js';
 import { writeAudit } from '../../src/server/audit.js';
-import { AuthorizationError, getActor, requirePropertyAccess, requireRole } from '../../src/server/authz.js';
+import { AuthorizationError, getActor, isSuperAdminEmail, requirePropertyAccess, requireRole } from '../../src/server/authz.js';
 import { db } from '../../src/server/db/index.js';
 import {
   floors,
@@ -190,7 +190,7 @@ async function pendingUsersForOrg(actor: Awaited<ReturnType<typeof authenticated
   ]);
   const memberIds = new Set(orgMembers.map((member) => member.userId));
   return allUsers
-    .filter((user) => !memberIds.has(user.userId))
+    .filter((user) => !memberIds.has(user.userId) && !isSuperAdminEmail(user.email))
     .map((user) => ({
       userId: user.userId,
       name: user.name,
@@ -232,13 +232,19 @@ async function portfolio(actor: Awaited<ReturnType<typeof authenticatedActor>>) 
     db.select().from(propertyAssignments).where(inArray(propertyAssignments.propertyId, propertyIds)),
     db.select().from(occupancies).where(inArray(occupancies.propertyId, propertyIds)),
   ]);
+  const builderUserIds = new Set(
+    memberRows.filter((member) => member.role === 'builder').map((member) => member.userId),
+  );
+  const filteredOccupancies = occupancyRows.filter(
+    (occupancy) => !isSuperAdminEmail(occupancy.email) && (!occupancy.userId || !builderUserIds.has(occupancy.userId)),
+  );
   const messageRows = ticketRows.length
     ? await db.select().from(ticketMessages).where(inArray(ticketMessages.ticketId, ticketRows.map((ticket) => ticket.id)))
     : [];
-  const leaseRows = occupancyRows.length
-    ? await db.select().from(leases).where(inArray(leases.occupancyId, occupancyRows.map((item) => item.id)))
+  const leaseRows = filteredOccupancies.length
+    ? await db.select().from(leases).where(inArray(leases.occupancyId, filteredOccupancies.map((item) => item.id)))
     : [];
-  return { actor, properties: propertyRows, landAssets: landRows, floors: floorRows, units: unitRows, services: serviceRows, payments: paymentRows, tickets: ticketRows, ticketMessages: messageRows, members: memberRows, pendingUsers, assignments: assignmentRows, occupancies: occupancyRows, leases: leaseRows };
+  return { actor, properties: propertyRows, landAssets: landRows, floors: floorRows, units: unitRows, services: serviceRows, payments: paymentRows, tickets: ticketRows, ticketMessages: messageRows, members: memberRows, pendingUsers, assignments: assignmentRows, occupancies: filteredOccupancies, leases: leaseRows };
 }
 
 async function route(request: IncomingMessage, response: ServerResponse) {
@@ -373,7 +379,25 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     requireRole(actor, ['builder']);
     const input = managerInput.parse(await readJson(request));
     const normalizedEmail = input.email.trim().toLowerCase();
+    if (isSuperAdminEmail(normalizedEmail)) {
+      return send(response, 409, {
+        error: 'The Builder — Super Admin account cannot be reassigned as a Property Manager.',
+      });
+    }
     let [targetUser] = await db.select().from(users).where(sql`lower(${users.email}) = ${normalizedEmail}`).limit(1);
+
+    if (targetUser) {
+      const [existingMembership] = await db
+        .select({ role: memberships.role })
+        .from(memberships)
+        .where(and(eq(memberships.organizationId, actor.organizationId), eq(memberships.userId, targetUser.id)))
+        .limit(1);
+      if (existingMembership?.role === 'builder') {
+        return send(response, 409, {
+          error: 'Builder — Super Admin accounts cannot be reassigned as a Property Manager.',
+        });
+      }
+    }
 
     if (!targetUser) {
       if (!input.password) {
@@ -424,8 +448,24 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     requireRole(actor, ['builder', 'manager']);
     const input = occupancyInput.parse(await readJson(request));
     await requirePropertyAccess(actor, input.propertyId);
-    const [targetUser] = await db.select().from(users).where(sql`lower(${users.email}) = ${input.email.trim().toLowerCase()}`).limit(1);
+    const normalizedEmail = input.email.trim().toLowerCase();
+    if (isSuperAdminEmail(normalizedEmail)) {
+      return send(response, 409, {
+        error: 'The Builder — Super Admin account cannot be mapped to a tenant or shopkeeper.',
+      });
+    }
+    const [targetUser] = await db.select().from(users).where(sql`lower(${users.email}) = ${normalizedEmail}`).limit(1);
     if (targetUser) {
+      const [existingMembership] = await db
+        .select({ role: memberships.role })
+        .from(memberships)
+        .where(and(eq(memberships.organizationId, actor.organizationId), eq(memberships.userId, targetUser.id)))
+        .limit(1);
+      if (existingMembership?.role === 'builder') {
+        return send(response, 409, {
+          error: 'Builder — Super Admin accounts cannot be mapped to a tenant or shopkeeper.',
+        });
+      }
       await db.insert(memberships).values({
           organizationId: actor.organizationId, userId: targetUser.id, role: 'tenant',
           contactNumber: input.contactNumber, status: 'active',
@@ -437,7 +477,7 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     const [occupancy] = await db.insert(occupancies).values({
         organizationId: actor.organizationId, propertyId: input.propertyId, unitId: input.unitId,
         userId: targetUser?.id, occupantType: input.occupantType, displayName: input.displayName,
-        email: input.email.toLowerCase(), contactNumber: input.contactNumber,
+        email: normalizedEmail, contactNumber: input.contactNumber,
         startDate: input.startsAt, endDate: input.endsAt,
     }).returning();
     const [lease] = await db.insert(leases).values({

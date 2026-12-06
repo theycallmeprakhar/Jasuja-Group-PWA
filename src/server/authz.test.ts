@@ -60,6 +60,16 @@ describe('role authorization', () => {
 
   it('activates tenant membership when a signed-up user matches a pending occupancy email', async () => {
     dbState.selectQueue = [
+      [{ userId: 'user-tenant', organizationId: 'org-1', role: 'tenant' }],
+      [{ id: 'user-tenant', email: 'tenant@example.com' }],
+    ];
+    await expect(authz.getActor('user-tenant')).resolves.toEqual({
+      userId: 'user-tenant',
+      organizationId: 'org-1',
+      role: 'tenant',
+    });
+
+    dbState.selectQueue = [
       [],
       [{ id: 'user-tenant', email: 'ShopKeeper@Example.com' }],
       [{ organizationId: 'org-1', contactNumber: '+91 98230 11111' }],
@@ -82,6 +92,29 @@ describe('role authorization', () => {
         status: 'active',
       },
     ]);
+  });
+
+  it('never assigns tenant role to the Builder Super Admin email and restores builder role if demoted', async () => {
+    dbState.selectQueue = [
+      [{ userId: 'user-builder', organizationId: 'org-1', role: 'tenant' }],
+      [{ id: 'user-builder', email: 'simgaoptimaind@gmail.com' }],
+    ];
+
+    const restored = await authz.getActor('user-builder');
+    expect(restored).toEqual({
+      userId: 'user-builder',
+      organizationId: 'org-1',
+      role: 'builder',
+    });
+    expect(dbState.updates).toHaveLength(1);
+
+    dbState.updates = [];
+    dbState.selectQueue = [
+      [],
+      [{ id: 'user-builder', email: 'simgaoptimaind@gmail.com' }],
+    ];
+    await expect(authz.getActor('user-builder')).rejects.toThrow(authz.AuthorizationError);
+    expect(dbState.inserts).toEqual([]);
   });
 
   it('rejects a user who has neither membership nor a matching occupancy', async () => {

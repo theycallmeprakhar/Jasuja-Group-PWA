@@ -113,14 +113,23 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
     });
   };
 
+  const visiblePendingUsers = useMemo(
+    () => pendingUsers.filter((u) => u.email.trim().toLowerCase() !== BRAND.superAdminEmail),
+    [pendingUsers]
+  );
+
   const isExistingRegisteredEmail = useMemo(() => {
     const normalized = form.email.trim().toLowerCase();
-    return Boolean(normalized) && pendingUsers.some((u) => u.email.toLowerCase() === normalized);
-  }, [form.email, pendingUsers]);
+    return Boolean(normalized) && visiblePendingUsers.some((u) => u.email.toLowerCase() === normalized);
+  }, [form.email, visiblePendingUsers]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (form.email.trim().toLowerCase() === BRAND.superAdminEmail) {
+      setFormError('The Builder — Super Admin account cannot be reassigned as a Property Manager.');
+      return;
+    }
     setSubmitting(true);
     try {
       await saveManager({
@@ -189,13 +198,13 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
-            {!editingManager && pendingUsers.length > 0 && (
+            {!editingManager && visiblePendingUsers.length > 0 && (
               <div className="rounded-[12px] bg-[#ECFDF5]/60 border border-[#A7F3D0] p-3.5 space-y-2">
                 <p className="text-xs font-semibold text-[#065F46]">
                   Link a Registered Account (optional)
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {pendingUsers.map((pending) => {
+                  {visiblePendingUsers.map((pending) => {
                     const selected = form.email.trim().toLowerCase() === pending.email.toLowerCase();
                     return (
                       <button
@@ -369,18 +378,18 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
       )}
 
       {/* Newly Registered Accounts Waiting for Role Assignment */}
-      {pendingUsers.length > 0 && (
+      {visiblePendingUsers.length > 0 && (
         <Card padding="md" className="border-[#FDE68A] bg-[#FFFBEB]/60 space-y-3">
           <div>
             <h2 className="font-display text-sm font-semibold text-[#0F172A]">
-              Registered Accounts Waiting to Be Linked ({pendingUsers.length})
+              Registered Accounts Waiting to Be Linked ({visiblePendingUsers.length})
             </h2>
             <p className="text-xs text-[#64748B] mt-0.5">
               These users created an account on the login screen and are not linked to any role or unit yet.
             </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {pendingUsers.map((pending) => (
+            {visiblePendingUsers.map((pending) => (
               <div
                 key={pending.userId}
                 className="rounded-[12px] bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-3"

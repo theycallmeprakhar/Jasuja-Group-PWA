@@ -11,6 +11,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { BRAND } from '../../config/brand';
 import { OccupantType, RentAgreementRecord, UserRecord } from '../../mock/types';
 import { createOccupancy, getPortfolio } from '../../services/backendApi';
 import { useJasujaStore } from '../../state/JasujaStore';
@@ -98,9 +99,19 @@ export function TenantsShopkeepersPage({
     return availableUnitsForProperty[0]?.id ?? '';
   }, [availableUnitsForProperty, selectedUnitId]);
 
+  const visiblePendingUsers = useMemo(
+    () => pendingUsers.filter((u) => u.email.trim().toLowerCase() !== BRAND.superAdminEmail),
+    [pendingUsers]
+  );
+
+  const visibleOccupants = useMemo(
+    () => occupants.filter((o) => o.email.trim().toLowerCase() !== BRAND.superAdminEmail),
+    [occupants]
+  );
+
   const scopedOccupants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return occupants.filter((o) => {
+    return visibleOccupants.filter((o) => {
       if (!visiblePropertyIds.includes(o.propertyId)) return false;
       if (typeFilter !== 'all' && o.occupantType !== typeFilter) return false;
       if (propertyFilter !== 'all' && o.propertyId !== propertyFilter) return false;
@@ -112,10 +123,10 @@ export function TenantsShopkeepersPage({
       }
       return true;
     });
-  }, [occupants, visiblePropertyIds, typeFilter, propertyFilter, searchQuery, subProperties, properties]);
+  }, [visibleOccupants, visiblePropertyIds, typeFilter, propertyFilter, searchQuery, subProperties, properties]);
 
   const stats = useMemo(() => {
-    const allScoped = occupants.filter((o) => visiblePropertyIds.includes(o.propertyId));
+    const allScoped = visibleOccupants.filter((o) => visiblePropertyIds.includes(o.propertyId));
     const tenantsCount = allScoped.filter((o) => o.occupantType === 'tenant').length;
     const shopkeepersCount = allScoped.filter((o) => o.occupantType === 'shopkeeper').length;
     const withPdfCount = allScoped.filter((o) => {
@@ -128,7 +139,7 @@ export function TenantsShopkeepersPage({
       shopkeepersCount,
       withPdfCount,
     };
-  }, [occupants, visiblePropertyIds, services.rentAgreements]);
+  }, [visibleOccupants, visiblePropertyIds, services.rentAgreements]);
 
   const openOnboardingDrawer = (
     presetType: OccupantType = 'tenant',
@@ -172,6 +183,10 @@ export function TenantsShopkeepersPage({
   const handleOnboardSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (email.trim().toLowerCase() === BRAND.superAdminEmail) {
+      setFormError('The Builder — Super Admin account cannot be mapped as a tenant or shopkeeper.');
+      return;
+    }
     if (!selectedPropertyId || !visiblePropertyIds.includes(selectedPropertyId)) {
       setFormError('Select a property within your assigned scope.');
       return;
@@ -283,18 +298,18 @@ export function TenantsShopkeepersPage({
       </div>
 
       {/* Newly Registered Accounts Waiting for Unit Link */}
-      {pendingUsers.length > 0 && (
+      {visiblePendingUsers.length > 0 && (
         <Card padding="md" className="border-[#A7F3D0] bg-[#ECFDF5]/50 space-y-3">
           <div>
             <h2 className="font-display text-sm font-semibold text-[#0F172A]">
-              Registered Accounts Waiting to Be Linked ({pendingUsers.length})
+              Registered Accounts Waiting to Be Linked ({visiblePendingUsers.length})
             </h2>
             <p className="text-xs text-[#64748B] mt-0.5">
               These users signed up on the portal and can now be linked directly to a flat or shop unit.
             </p>
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-            {pendingUsers.map((pending) => (
+            {visiblePendingUsers.map((pending) => (
               <div
                 key={pending.userId}
                 className="rounded-[12px] bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
@@ -553,23 +568,23 @@ export function TenantsShopkeepersPage({
                 onSubmit={handleOnboardSubmit}
                 className="flex-1 overflow-y-auto px-6 py-5 space-y-4"
               >
-                {pendingUsers.length > 0 && (
+                {visiblePendingUsers.length > 0 && (
                   <Select
                     label="Select Registered Account (optional)"
                     value={
-                      pendingUsers.find(
+                      visiblePendingUsers.find(
                         (u) => u.email.toLowerCase() === email.trim().toLowerCase()
                       )?.userId ?? ''
                     }
                     onChange={(e) => {
-                      const picked = pendingUsers.find((u) => u.userId === e.target.value);
+                      const picked = visiblePendingUsers.find((u) => u.userId === e.target.value);
                       if (!picked) return;
                       setDisplayName(picked.name);
                       setEmail(picked.email);
                     }}
                     options={[
                       { value: '', label: 'Choose a newly signed-up user or enter manually below…' },
-                      ...pendingUsers.map((u) => ({
+                      ...visiblePendingUsers.map((u) => ({
                         value: u.userId,
                         label: `${u.name} (${u.email})`,
                       })),

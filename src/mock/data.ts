@@ -47,7 +47,7 @@ export const BUILDER_SUPER_ADMIN_USER: UserRecord = {
   role: 'builder',
   roleTitle: 'Builder — Super Admin',
   displayName: 'Vijay Jasuja',
-  email: 'vijay.jasuja@jasujagroup.example',
+  email: 'simgaoptimaind@gmail.com',
   contactNumber: '+91 98220 10001',
 };
 
