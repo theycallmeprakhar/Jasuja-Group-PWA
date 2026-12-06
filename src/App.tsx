@@ -6,7 +6,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BRAND } from './config/brand';
 import { CompliancePageSlug } from './config/compliancePages';
-import { ServiceModuleKey, WorkspaceScreen } from './mock/types';
+import { ServiceModuleKey, UserRecord, WorkspaceScreen } from './mock/types';
+import { authClient } from './services/authClient';
+import { actorToUser, getPortfolio, type PortfolioResponse } from './services/backendApi';
 import { JasujaStoreProvider, useJasujaStore } from './state/JasujaStore';
 import { LoginView } from './ui-prototype/auth/LoginView';
 import { BuilderDashboard } from './ui-prototype/dashboards/BuilderDashboard';
@@ -77,11 +79,12 @@ const SERVICE_LABELS: Record<ServiceModuleKey, string> = {
 };
 
 function JasujaAppShell() {
-  const { users, properties, floors, services, getAssignedPropertyIdsForManager } = useJasujaStore();
+  const { users, properties, floors, services, hydratePortfolio, getAssignedPropertyIdsForManager } = useJasujaStore();
 
   const [route, setRoute] = useState<AppRoute>('landing');
   const [activeLegalSlug, setActiveLegalSlug] = useState<CompliancePageSlug>('dpdp-act');
   const [activeUserId, setActiveUserId] = useState<string>(users[0].id);
+  const [authenticatedUser, setAuthenticatedUser] = useState<UserRecord | null>(null);
   const [screen, setScreen] = useState<WorkspaceScreen>('dashboard');
   const [activePropertyId, setActivePropertyId] = useState<string | null>(null);
   const [activeFloorId, setActiveFloorId] = useState<string | null>(null);
@@ -94,8 +97,8 @@ function JasujaAppShell() {
   }, []);
 
   const activeUser = useMemo(
-    () => users.find((u) => u.id === activeUserId) ?? users[0],
-    [users, activeUserId]
+    () => authenticatedUser ?? users.find((u) => u.id === activeUserId) ?? users[0],
+    [authenticatedUser, users, activeUserId]
   );
 
   const visiblePropertyIds = useMemo(() => {
@@ -240,6 +243,36 @@ function JasujaAppShell() {
     },
     [users, getAssignedPropertyIdsForManager]
   );
+
+  const handleAuthenticated = useCallback((user: UserRecord, portfolio: PortfolioResponse) => {
+    hydratePortfolio(portfolio);
+    setAuthenticatedUser(user);
+    setActiveUserId(user.id);
+    setRoute('workspace');
+    setScreen('dashboard');
+    setActivePropertyId(null);
+    setActiveFloorId(null);
+    setPropertyFilter('all');
+  }, [hydratePortfolio]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void authClient.getSession().then(async (session) => {
+      if (!session.data?.user || cancelled) return;
+      try {
+        const portfolio = await getPortfolio();
+        if (!cancelled) {
+          handleAuthenticated(actorToUser(portfolio.actor, {
+            name: session.data.user.name,
+            email: session.data.user.email,
+          }, portfolio), portfolio);
+        }
+      } catch {
+        // A valid auth session without an organization remains on the public entry flow.
+      }
+    });
+    return () => { cancelled = true; };
+  }, [handleAuthenticated]);
 
   const handleNavigate = useCallback(
     (nextScreen: WorkspaceScreen) => {
@@ -391,7 +424,7 @@ function JasujaAppShell() {
       {route === 'landing' && (
         <LandingView
           onGoLogin={() => setRoute('login')}
-          onQuickEnterBuilder={() => handleSelectUser(users[0].id)}
+          onQuickEnterBuilder={() => setRoute('login')}
           onOpenLegalPage={handleOpenLegalPage}
         />
       )}
@@ -410,7 +443,7 @@ function JasujaAppShell() {
 
       {route === 'login' && (
         <LoginView
-          onSelectUser={handleSelectUser}
+          onAuthenticated={handleAuthenticated}
           onBackLanding={() => setRoute('landing')}
         />
       )}
@@ -418,7 +451,7 @@ function JasujaAppShell() {
       {route === 'workspace' && (
         <AppShell
           activeUser={activeUser}
-          availableUsers={users}
+          availableUsers={authenticatedUser ? [authenticatedUser] : users}
           activeScreen={screen}
           breadcrumbs={breadcrumbs}
           pendingProofsCount={scopedPendingProofsCount}
@@ -427,6 +460,8 @@ function JasujaAppShell() {
           onOpenProperty={handleOpenProperty}
           onSwitchUser={handleSelectUser}
           onSignOut={() => {
+            void authClient.signOut();
+            setAuthenticatedUser(null);
             setRoute('login');
             setScreen('dashboard');
             setActivePropertyId(null);
@@ -592,3 +627,4 @@ export default function App() {
     </JasujaStoreProvider>
   );
 }
+
