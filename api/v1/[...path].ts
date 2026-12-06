@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
 import { auth } from '../../src/server/auth.js';
@@ -341,7 +341,7 @@ async function route(request: IncomingMessage, response: ServerResponse) {
   if (method === 'POST' && resource === 'managers' && !id) {
     requireRole(actor, ['builder']);
     const input = managerInput.parse(await readJson(request));
-    const [targetUser] = await db.select().from(users).where(eq(users.email, input.email.toLowerCase())).limit(1);
+    const [targetUser] = await db.select().from(users).where(sql`lower(${users.email}) = ${input.email.trim().toLowerCase()}`).limit(1);
     if (!targetUser) return send(response, 409, { error: 'This manager must create an account first using the same email address' });
     await db.insert(memberships).values({
         organizationId: actor.organizationId, userId: targetUser.id, role: 'manager',
@@ -362,7 +362,7 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     requireRole(actor, ['builder', 'manager']);
     const input = occupancyInput.parse(await readJson(request));
     await requirePropertyAccess(actor, input.propertyId);
-    const [targetUser] = await db.select().from(users).where(eq(users.email, input.email.toLowerCase())).limit(1);
+    const [targetUser] = await db.select().from(users).where(sql`lower(${users.email}) = ${input.email.trim().toLowerCase()}`).limit(1);
     if (targetUser) {
       await db.insert(memberships).values({
           organizationId: actor.organizationId, userId: targetUser.id, role: 'tenant',
@@ -522,4 +522,3 @@ export default async function handler(request: IncomingMessage, response: Server
     return send(response, status, { error: status === 500 ? 'Internal server error' : (error as Error).message });
   }
 }
-

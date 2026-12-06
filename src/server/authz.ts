@@ -1,6 +1,6 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from './db/index.js';
-import { memberships, propertyAssignments } from './db/schema.js';
+import { memberships, occupancies, propertyAssignments, users } from './db/schema.js';
 
 export type AppRole = 'builder' | 'manager' | 'tenant' | 'staff';
 
@@ -29,11 +29,73 @@ export async function getActor(userId: string, organizationId?: string): Promise
     )
     .limit(1);
 
-  const actor = rows[0];
+  let actor: { userId: string; organizationId: string; role: AppRole } | undefined = rows[0];
+  if (!actor) {
+    actor = await claimPendingOccupancyMembership(userId, organizationId);
+  }
   if (!actor || !['builder', 'manager', 'tenant', 'staff'].includes(actor.role)) {
     throw new AuthorizationError('No active organization membership');
   }
   return actor as Actor;
+}
+
+/**
+ * Links a newly registered tenant/shopkeeper account to any pre-created occupancy
+ * matching their email address and activates their tenant organization membership.
+ */
+async function claimPendingOccupancyMembership(userId: string, organizationId?: string) {
+  const [user] = await db
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+
+  const normalizedEmail = user?.email?.trim().toLowerCase();
+  if (!normalizedEmail) return undefined;
+
+  const [matchedOccupancy] = await db
+    .select({
+      organizationId: occupancies.organizationId,
+      contactNumber: occupancies.contactNumber,
+    })
+    .from(occupancies)
+    .where(
+      organizationId
+        ? and(eq(occupancies.organizationId, organizationId), sql`lower(${occupancies.email}) = ${normalizedEmail}`)
+        : sql`lower(${occupancies.email}) = ${normalizedEmail}`,
+    )
+    .limit(1);
+
+  if (!matchedOccupancy) return undefined;
+
+  await db
+    .update(occupancies)
+    .set({ userId, updatedAt: new Date() })
+    .where(
+      and(
+        eq(occupancies.organizationId, matchedOccupancy.organizationId),
+        sql`lower(${occupancies.email}) = ${normalizedEmail}`,
+      ),
+    );
+
+  await db
+    .insert(memberships)
+    .values({
+      organizationId: matchedOccupancy.organizationId,
+      userId,
+      role: 'tenant',
+      contactNumber: matchedOccupancy.contactNumber,
+      status: 'active',
+    })
+    .onConflictDoNothing({
+      target: [memberships.organizationId, memberships.userId],
+    });
+
+  return {
+    userId,
+    organizationId: matchedOccupancy.organizationId,
+    role: 'tenant' as const,
+  };
 }
 
 export function requireRole(actor: Actor, roles: AppRole[]) {
@@ -44,6 +106,22 @@ export function requireRole(actor: Actor, roles: AppRole[]) {
 
 export async function requirePropertyAccess(actor: Actor, propertyId: string) {
   if (actor.role === 'builder') return;
+
+  if (actor.role === 'tenant') {
+    const occupied = await db
+      .select({ propertyId: occupancies.propertyId })
+      .from(occupancies)
+      .where(
+        and(
+          eq(occupancies.userId, actor.userId),
+          eq(occupancies.propertyId, propertyId),
+        ),
+      )
+      .limit(1);
+
+    if (!occupied[0]) throw new AuthorizationError('Property is outside your assigned scope');
+    return;
+  }
 
   const assigned = await db
     .select({ propertyId: propertyAssignments.propertyId })
@@ -58,4 +136,3 @@ export async function requirePropertyAccess(actor: Actor, propertyId: string) {
 
   if (!assigned[0]) throw new AuthorizationError('Property is outside your assigned scope');
 }
-
