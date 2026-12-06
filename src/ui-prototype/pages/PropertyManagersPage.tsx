@@ -13,6 +13,7 @@ import {
 import { BRAND } from '../../config/brand';
 import { PropertyManagerRecord } from '../../mock/types';
 import { PropertyManagerFormInput, useJasujaStore } from '../../state/JasujaStore';
+import { getPortfolio, saveManager } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input } from '../primitives/Input';
@@ -35,8 +36,7 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
     properties,
     getAssignedPropertyIdsForManager,
     getAssignedManagerForProperty,
-    addPropertyManager,
-    updatePropertyManager,
+    hydratePortfolio,
   } = useJasujaStore();
 
   const [search, setSearch] = useState('');
@@ -94,27 +94,22 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = editingManager
-      ? updatePropertyManager(editingManager.id, form)
-      : addPropertyManager(form);
-
-    if (!res.ok) {
-      setFormError(res.error);
-      return;
-    }
-
-    onToast(
-      editingManager ? 'Property manager updated' : 'Property manager added',
-      `${res.data.name} (${res.data.id}) now manages ${form.assignedPropertyIds.length} ${
-        form.assignedPropertyIds.length === 1 ? 'property' : 'properties'
-      }. Access scope updated immediately.`,
-      'success'
-    );
-    setFormOpen(false);
-    setEditingManager(null);
     setFormError(null);
+    try {
+      await saveManager({ email: form.email, contactNumber: form.contactNumber, propertyIds: form.assignedPropertyIds });
+      hydratePortfolio(await getPortfolio());
+      onToast(
+        editingManager ? 'Property manager updated' : 'Property manager added',
+        `${form.name} now manages ${form.assignedPropertyIds.length} ${form.assignedPropertyIds.length === 1 ? 'property' : 'properties'}.`,
+        'success'
+      );
+      setFormOpen(false);
+      setEditingManager(null);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Unable to save property manager');
+    }
   };
 
   return (
@@ -372,3 +367,4 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
     </div>
   );
 }
+
