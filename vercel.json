@@ -6,6 +6,12 @@
       "maxDuration": 30
     }
   },
+  "rewrites": [
+    {
+      "source": "/api/auth/:authPath*",
+      "destination": "/api/auth?authPath=:authPath*"
+    }
+  ],
   "headers": [
     {
       "source": "/api/(.*)",
