@@ -3,6 +3,7 @@ import { Building2, Edit3, LandPlot, MapPin, Plus, Search, X } from 'lucide-reac
 import { BRAND } from '../../config/brand';
 import { LandAssetRecord } from '../../mock/types';
 import { LandFormInput, useJasujaStore } from '../../state/JasujaStore';
+import { createLandAsset, getPortfolio, updateLandAsset as updateLandAssetApi } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input, Select } from '../primitives/Input';
@@ -21,7 +22,7 @@ const EMPTY_LAND_FORM: LandFormInput = {
 };
 
 export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrationPageProps) {
-  const { landAssets, properties, addLandAsset, updateLandAsset } = useJasujaStore();
+  const { landAssets, properties, hydratePortfolio } = useJasujaStore();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'undeveloped' | 'linked'>('all');
@@ -79,25 +80,20 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
     setFormOpen(true);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = editingLand
-      ? updateLandAsset(editingLand.id, form)
-      : addLandAsset(form);
-
-    if (!res.ok) {
-      setFormError(res.error);
-      return;
-    }
-
-    onToast(
-      editingLand ? 'Land asset updated' : 'Land asset registered',
-      `${res.data.id} · ${res.data.name} saved under ${BRAND.name}.`,
-      'success'
-    );
-    setFormOpen(false);
-    setEditingLand(null);
     setFormError(null);
+    try {
+      const saved = editingLand
+        ? await updateLandAssetApi(editingLand.id, form)
+        : await createLandAsset(form);
+      hydratePortfolio(await getPortfolio());
+      onToast(editingLand ? 'Land asset updated' : 'Land asset registered', `${saved.id} · ${saved.name} saved under ${BRAND.name}.`, 'success');
+      setFormOpen(false);
+      setEditingLand(null);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Unable to save land asset');
+    }
   };
 
   return (
@@ -365,3 +361,4 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
     </div>
   );
 }
+
