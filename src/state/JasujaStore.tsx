@@ -1,4 +1,6 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import type { PortfolioResponse } from '../services/backendApi';
+import { createServiceRecord, createTicket, replyToTicket, reviewPayment, setTicketStatus, submitPayment } from '../services/backendApi';
 import {
   BUILDER_SUPER_ADMIN_USER,
   INITIAL_FLOORS,
@@ -173,6 +175,7 @@ interface JasujaStoreContextValue {
   managerAssignments: ManagerPropertyAssignment[];
   occupants: OccupantRecord[];
   services: PropertyServicesDataset;
+  hydratePortfolio: (portfolio: PortfolioResponse) => void;
 
   // Derived selectors (single source of truth)
   getAssignedManagerForProperty: (propertyId: string) => PropertyManagerRecord | null;
@@ -263,19 +266,186 @@ function defaultImageForType(type: PropertyType): 'sahyadri' | 'kothrud' | 'bane
 }
 
 export function JasujaStoreProvider({ children }: { children: React.ReactNode }) {
-  const [properties, setProperties] = useState<PropertyRecord[]>(INITIAL_PROPERTIES);
-  const [landAssets, setLandAssets] = useState<LandAssetRecord[]>(INITIAL_LAND_ASSETS);
-  const [floors, setFloors] = useState<FloorRecord[]>(INITIAL_FLOORS);
-  const [subProperties, setSubProperties] = useState<SubPropertyRecord[]>(INITIAL_SUB_PROPERTIES);
-  const [parkingSlots, setParkingSlots] = useState<ParkingSlotRecord[]>(INITIAL_PARKING_SLOTS);
-  const [propertyManagers, setPropertyManagers] = useState<PropertyManagerRecord[]>(
-    INITIAL_PROPERTY_MANAGERS
-  );
-  const [managerAssignments, setManagerAssignments] = useState<ManagerPropertyAssignment[]>(
-    INITIAL_MANAGER_ASSIGNMENTS
-  );
-  const [occupants, setOccupants] = useState<OccupantRecord[]>(INITIAL_OCCUPANTS);
-  const [services, setServices] = useState<PropertyServicesDataset>(INITIAL_SERVICES);
+  const [properties, setProperties] = useState<PropertyRecord[]>([]);
+  const [landAssets, setLandAssets] = useState<LandAssetRecord[]>([]);
+  const [floors, setFloors] = useState<FloorRecord[]>([]);
+  const [subProperties, setSubProperties] = useState<SubPropertyRecord[]>([]);
+  const [parkingSlots, setParkingSlots] = useState<ParkingSlotRecord[]>([]);
+  const [propertyManagers, setPropertyManagers] = useState<PropertyManagerRecord[]>([]);
+  const [managerAssignments, setManagerAssignments] = useState<ManagerPropertyAssignment[]>([]);
+  const [occupants, setOccupants] = useState<OccupantRecord[]>([]);
+  const [services, setServices] = useState<PropertyServicesDataset>({
+    rentAgreements: [], incomeRecords: [], cleaningRecords: [], securityRecords: [],
+    propertyTaxRecords: [], visitorParkingRecords: [], electricityRecords: [],
+    serviceRequests: [], paymentProofs: [], supportTickets: [],
+  });
+
+  const hydratePortfolio = useCallback((portfolio: PortfolioResponse) => {
+    const floorCount = new Map<string, number>();
+    for (const floor of portfolio.floors) {
+      floorCount.set(floor.propertyId, (floorCount.get(floor.propertyId) ?? 0) + 1);
+    }
+    setProperties(portfolio.properties.map((property) => ({
+      id: property.id,
+      organizationId: property.organizationId,
+      name: property.name,
+      type: property.propertyType as PropertyType,
+      address: property.address,
+      linkedLandId: null,
+      landSizeSqFt: property.landSizeSqFt,
+      totalSizeSqFt: property.totalSizeSqFt,
+      numberOfFloors: floorCount.get(property.id) ?? 0,
+      totalParkingAreaSqFt: property.parkingAreaSqFt,
+      style: property.style as BuildingStyle,
+      imageKey: property.imageKey === 'kothrud' || property.imageKey === 'baner' ? property.imageKey : 'sahyadri',
+      createdAt: property.createdAt,
+    })));
+    setLandAssets(portfolio.landAssets.map((land) => ({
+      id: land.id,
+      organizationId: land.organizationId,
+      name: land.name,
+      location: land.location,
+      surveyOrPlotNumber: land.surveyOrPlotNumber,
+      totalAreaSqFt: land.totalAreaSqFt,
+      linkedPropertyId: land.linkedPropertyId,
+      createdAt: land.createdAt,
+    })));
+    setFloors(portfolio.floors.map((floor) => ({
+      id: floor.id,
+      propertyId: floor.propertyId,
+      floorNumber: floor.floorNumber,
+      floorName: floor.floorName,
+      floorSizeSqFt: floor.floorSizeSqFt,
+    })));
+    setSubProperties(portfolio.units.map((unit) => ({
+      id: unit.id,
+      type: unit.unitType,
+      unitNumber: unit.unitNumber,
+      propertyId: unit.propertyId,
+      floorId: unit.floorId,
+      carpetAreaSqFt: unit.carpetAreaSqFt,
+      builtUpAreaSqFt: unit.builtUpAreaSqFt,
+      balconyAvailable: unit.balconyAreaSqFt > 0,
+      balconyAreaSqFt: unit.balconyAreaSqFt,
+      parkingAvailable: false,
+      parkingSlotId: null,
+      occupancyStatus: unit.occupancyStatus === 'occupied' ? 'occupied' : 'vacant',
+    })));
+    setPropertyManagers(portfolio.members
+      .filter((member) => member.role === 'manager')
+      .map((member) => ({
+        id: String(member.userId),
+        organizationId: portfolio.actor.organizationId,
+        name: String(member.name),
+        email: String(member.email),
+        contactNumber: String(member.contactNumber ?? ''),
+        createdAt: '',
+      })));
+    setManagerAssignments(portfolio.assignments.map((assignment) => ({
+      managerId: String(assignment.userId),
+      propertyId: String(assignment.propertyId),
+      assignedAt: String(assignment.assignedAt),
+    })));
+    setOccupants(portfolio.occupancies.map((occupancy) => {
+      const lease = portfolio.leases.find((item) => String(item.occupancyId) === String(occupancy.id));
+      return {
+        id: String(occupancy.id),
+        organizationId: String(occupancy.organizationId),
+        occupantType: String(occupancy.occupantType) as OccupantType,
+        displayName: String(occupancy.displayName),
+        email: String(occupancy.email),
+        contactNumber: String(occupancy.contactNumber),
+        propertyId: String(occupancy.propertyId),
+        subPropertyId: String(occupancy.unitId),
+        agreementId: lease ? String(lease.id) : null,
+        createdAt: String(occupancy.createdAt),
+      };
+    }));
+    const nextServices: PropertyServicesDataset = {
+      rentAgreements: [], incomeRecords: [], cleaningRecords: [], securityRecords: [],
+      propertyTaxRecords: [], visitorParkingRecords: [], electricityRecords: [],
+      serviceRequests: [], paymentProofs: [], supportTickets: [],
+    };
+    for (const row of portfolio.services) {
+      const module = String(row.module ?? '');
+      const data = row.data as { record?: Record<string, unknown> } | undefined;
+      if (!data?.record) continue;
+      const record = { ...data.record, id: String(row.id) };
+      if (module === 'rent-agreement') nextServices.rentAgreements.push(record as RentAgreementRecord);
+      else if (module === 'income') nextServices.incomeRecords.push(record as IncomeRecord);
+      else if (module === 'cleaning') nextServices.cleaningRecords.push(record as CleaningRecord);
+      else if (module === 'security') nextServices.securityRecords.push(record as SecurityRecord);
+      else if (module === 'property-tax') nextServices.propertyTaxRecords.push(record as PropertyTaxRecord);
+      else if (module === 'visitor-parking') nextServices.visitorParkingRecords.push(record as VisitorParkingRecord);
+      else if (module === 'electricity') nextServices.electricityRecords.push(record as ElectricityRecord);
+      else if (module === 'service-request') nextServices.serviceRequests.push(record as ServiceRequestRecord);
+    }
+    nextServices.paymentProofs = portfolio.payments.map((row) => ({
+      id: String(row.id),
+      propertyId: String(row.propertyId),
+      subPropertyId: row.unitId ? String(row.unitId) : null,
+      submittedByUserId: String(row.submittedByUserId),
+      submittedByName: String(row.submittedByUserId),
+      occupantType: 'tenant',
+      billType: String(row.billType) as PaymentBillType,
+      linkedRecordId: '',
+      billLabel: `${String(row.billType)} payment`,
+      amount: Number(row.amountPaise) / 100,
+      paymentMode: String(row.paymentMode) as PaymentMode,
+      transactionId: String(row.transactionId),
+      paymentDate: String(row.submittedAt).slice(0, 10),
+      proofImageName: row.proofDocumentId ? 'Uploaded receipt' : 'Receipt not attached',
+      proofImageUrl: '',
+      status: row.status === 'approved' ? 'Approved' : row.status === 'rejected' ? 'Rejected' : 'Pending Verification',
+      submittedAt: String(row.submittedAt),
+      reviewedAt: row.reviewedAt ? String(row.reviewedAt) : undefined,
+      rejectionReason: row.rejectionReason ? String(row.rejectionReason) : undefined,
+    }));
+    nextServices.supportTickets = portfolio.tickets.map((row) => ({
+      id: String(row.id),
+      propertyId: String(row.propertyId),
+      subPropertyId: row.unitId ? String(row.unitId) : '',
+      raisedByUserId: String(row.raisedByUserId),
+      raisedByName: String(row.raisedByUserId),
+      occupantType: 'tenant',
+      subject: String(row.subject),
+      category: String(row.category) as SupportTicketCategory,
+      priority: row.priority === 'urgent' ? 'Urgent' : 'Normal',
+      status: row.status === 'replied' ? 'Replied' : row.status === 'resolved' || row.status === 'closed' ? 'Resolved' : 'Open',
+      createdAt: String(row.createdAt),
+      updatedAt: String(row.updatedAt),
+      messages: portfolio.ticketMessages
+        .filter((message) => String(message.ticketId) === String(row.id))
+        .map((message) => ({
+          id: String(message.id),
+          senderUserId: String(message.senderUserId),
+          senderName: String(message.senderUserId),
+          senderRole: String(message.senderUserId) === String(row.raisedByUserId) ? 'tenant' : 'manager',
+          body: String(message.body),
+          sentAt: String(message.createdAt),
+        })),
+    }));
+    setServices(nextServices);
+  }, []);
+
+  const persistService = useCallback((
+    module: 'rent-agreement' | 'income' | 'cleaning' | 'security' | 'property-tax' | 'visitor-parking' | 'electricity' | 'service-request',
+    record: Record<string, unknown> & { propertyId: string },
+    title: string,
+    status: string,
+    amount?: number,
+  ) => {
+    void createServiceRecord({
+      propertyId: record.propertyId,
+      unitId: typeof record.subPropertyId === 'string' ? record.subPropertyId : null,
+      module,
+      status,
+      title,
+      amountPaise: amount === undefined ? null : Math.round(amount * 100),
+      effectiveAt: new Date().toISOString(),
+      data: { record },
+    }).catch((error) => console.error('service_persist_error', error));
+  }, []);
 
   // Derive users list dynamically from Vijay Jasuja + Managers + Onboarded Tenants/Shopkeepers + Staff
   const users = useMemo<UserRecord[]>(() => {
@@ -974,9 +1144,10 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         ...prev,
         rentAgreements: [record, ...prev.rentAgreements],
       }));
+      persistService('rent-agreement', record as unknown as Record<string, unknown> & { propertyId: string }, record.occupantName, record.status, record.monthlyRent);
       return { ok: true, data: record };
     },
-    [services.rentAgreements]
+    [services.rentAgreements, persistService]
   );
 
   const addIncomeRecord = useCallback(
@@ -994,9 +1165,10 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         ...prev,
         incomeRecords: [record, ...prev.incomeRecords],
       }));
+      persistService('income', record as unknown as Record<string, unknown> & { propertyId: string }, record.title, record.status, record.amount);
       return { ok: true, data: record };
     },
-    [services.incomeRecords]
+    [services.incomeRecords, persistService]
   );
 
   const addCleaningRecord = useCallback(
@@ -1014,9 +1186,10 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         ...prev,
         cleaningRecords: [record, ...prev.cleaningRecords],
       }));
+      persistService('cleaning', record as unknown as Record<string, unknown> & { propertyId: string }, record.zone, record.status);
       return { ok: true, data: record };
     },
-    [services.cleaningRecords]
+    [services.cleaningRecords, persistService]
   );
 
   const addSecurityRecord = useCallback(
@@ -1035,9 +1208,10 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         ...prev,
         securityRecords: [record, ...prev.securityRecords],
       }));
+      persistService('security', record as unknown as Record<string, unknown> & { propertyId: string }, record.postName, record.status);
       return { ok: true, data: record };
     },
-    [services.securityRecords]
+    [services.securityRecords, persistService]
   );
 
   const addPropertyTaxRecord = useCallback(
@@ -1056,9 +1230,10 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         ...prev,
         propertyTaxRecords: [record, ...prev.propertyTaxRecords],
       }));
+      persistService('property-tax', record as unknown as Record<string, unknown> & { propertyId: string }, record.assessmentYear, record.status, record.assessedAmount);
       return { ok: true, data: record };
     },
-    [services.propertyTaxRecords]
+    [services.propertyTaxRecords, persistService]
   );
 
   const addVisitorParkingRecord = useCallback(
@@ -1077,9 +1252,10 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         ...prev,
         visitorParkingRecords: [record, ...prev.visitorParkingRecords],
       }));
+      persistService('visitor-parking', record as unknown as Record<string, unknown> & { propertyId: string }, record.vehicleNumber, record.status);
       return { ok: true, data: record };
     },
-    [services.visitorParkingRecords]
+    [services.visitorParkingRecords, persistService]
   );
 
   const toggleVisitorParkingExit = useCallback((id: string) => {
@@ -1113,9 +1289,10 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         ...prev,
         electricityRecords: [record, ...prev.electricityRecords],
       }));
+      persistService('electricity', record as unknown as Record<string, unknown> & { propertyId: string }, record.meterNumber, record.status, record.amount);
       return { ok: true, data: record };
     },
-    [services.electricityRecords]
+    [services.electricityRecords, persistService]
   );
 
   const updateCleaningStatus = useCallback((id: string, status: CleaningRecord['status']) => {
@@ -1169,9 +1346,10 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         ...prev,
         serviceRequests: [record, ...prev.serviceRequests],
       }));
+      persistService('service-request', record as unknown as Record<string, unknown> & { propertyId: string }, record.summary, record.status);
       return { ok: true, data: record };
     },
-    [services.serviceRequests]
+    [services.serviceRequests, persistService]
   );
 
   const updateServiceRequestStatus = useCallback(
@@ -1326,6 +1504,15 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
             : prev.propertyTaxRecords,
       }));
 
+      void submitPayment({
+        propertyId: input.propertyId,
+        unitId: input.subPropertyId,
+        billType: input.billType,
+        amountPaise: Math.round(input.amount * 100),
+        paymentMode: input.paymentMode,
+        transactionId: record.transactionId,
+      }).catch((error) => console.error('payment_persist_error', error));
+
       return { ok: true, data: record };
     },
     [services.paymentProofs]
@@ -1408,6 +1595,11 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         };
       });
 
+      if (/^[0-9a-f-]{36}$/i.test(proofId)) {
+        void reviewPayment(proofId, decision === 'Approved' ? 'approve' : 'reject', rejectionReason)
+          .catch((error) => console.error('payment_review_error', error));
+      }
+
       return { ok: true, data: updated };
     },
     [services.paymentProofs]
@@ -1459,6 +1651,15 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         supportTickets: [record, ...prev.supportTickets],
       }));
 
+      void createTicket({
+        propertyId: input.propertyId,
+        unitId: input.subPropertyId,
+        category: input.category,
+        subject: record.subject,
+        priority: input.priority === 'Urgent' ? 'urgent' : 'normal',
+        message: input.message,
+      }).catch((error) => console.error('ticket_persist_error', error));
+
       return { ok: true, data: record };
     },
     [services.supportTickets]
@@ -1501,6 +1702,10 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         supportTickets: prev.supportTickets.map((t) => (t.id === ticketId ? updated : t)),
       }));
 
+      if (/^[0-9a-f-]{36}$/i.test(ticketId)) {
+        void replyToTicket(ticketId, input.body).catch((error) => console.error('ticket_reply_error', error));
+      }
+
       return { ok: true, data: updated };
     },
     [services.supportTickets]
@@ -1518,6 +1723,10 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
           t.id === ticketId ? { ...t, status, updatedAt: nowStamp } : t
         ),
       }));
+      if (/^[0-9a-f-]{36}$/i.test(ticketId)) {
+        const apiStatus = status === 'Open' ? 'open' : status === 'Replied' ? 'replied' : status === 'Resolved' ? 'resolved' : 'closed';
+        void setTicketStatus(ticketId, apiStatus).catch((error) => console.error('ticket_status_error', error));
+      }
     },
     []
   );
@@ -1535,6 +1744,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       managerAssignments,
       occupants,
       services,
+      hydratePortfolio,
       getAssignedManagerForProperty,
       getAssignedPropertyIdsForManager,
       getFloorCounts,
@@ -1582,6 +1792,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       managerAssignments,
       occupants,
       services,
+      hydratePortfolio,
       getAssignedManagerForProperty,
       getAssignedPropertyIdsForManager,
       getFloorCounts,
@@ -1630,3 +1841,4 @@ export function useJasujaStore(): JasujaStoreContextValue {
   }
   return ctx;
 }
+
