@@ -9,7 +9,11 @@ import { AuthorizationError, getActor, requirePropertyAccess, requireRole } from
 import { db } from '../../src/server/db';
 import {
   floors,
+  landAssets,
   ledgerEntries,
+  leases,
+  memberships,
+  occupancies,
   paymentSubmissions,
   properties,
   propertyAssignments,
@@ -17,6 +21,7 @@ import {
   ticketMessages,
   tickets,
   units,
+  users,
 } from '../../src/server/db/schema';
 
 type Json = Record<string, unknown> | unknown[];
@@ -41,6 +46,62 @@ const ticketInput = z.object({
   message: z.string().trim().min(2).max(5000),
 });
 
+const floorInput = z.object({
+  propertyId: z.string().uuid(),
+  floorNumber: z.number().int().nonnegative(),
+  floorName: z.string().trim().min(1).max(80),
+  floorSizeSqFt: z.number().int().positive(),
+});
+
+const unitInput = z.object({
+  propertyId: z.string().uuid(),
+  floorId: z.string().uuid(),
+  unitType: z.enum(['flat', 'shop']),
+  unitNumber: z.string().trim().min(1).max(40),
+  carpetAreaSqFt: z.number().int().positive(),
+  builtUpAreaSqFt: z.number().int().positive(),
+  balconyAreaSqFt: z.number().int().nonnegative().default(0),
+  occupancyStatus: z.enum(['vacant', 'occupied', 'notice']).default('vacant'),
+});
+
+const landInput = z.object({
+  name: z.string().trim().min(2).max(120),
+  location: z.string().trim().min(2).max(300),
+  surveyOrPlotNumber: z.string().trim().min(1).max(100),
+  totalAreaSqFt: z.number().int().positive(),
+  linkedPropertyId: z.string().uuid().nullable().optional(),
+});
+
+const serviceInput = z.object({
+  propertyId: z.string().uuid(),
+  unitId: z.string().uuid().nullable().optional(),
+  module: z.enum(['rent-agreement', 'income', 'cleaning', 'security', 'parking', 'property-tax', 'visitor-parking', 'electricity', 'service-request']),
+  status: z.string().trim().min(1).max(80),
+  title: z.string().trim().min(1).max(240),
+  amountPaise: z.number().int().nonnegative().nullable().optional(),
+  effectiveAt: z.coerce.date(),
+  data: z.record(z.string(), z.unknown()).default({}),
+});
+
+const managerInput = z.object({
+  email: z.string().email(),
+  contactNumber: z.string().trim().max(30).default(''),
+  propertyIds: z.array(z.string().uuid()).default([]),
+});
+
+const occupancyInput = z.object({
+  propertyId: z.string().uuid(),
+  unitId: z.string().uuid(),
+  occupantType: z.enum(['tenant', 'shopkeeper']),
+  displayName: z.string().trim().min(2).max(120),
+  email: z.string().email(),
+  contactNumber: z.string().trim().min(5).max(30),
+  monthlyRentPaise: z.number().int().nonnegative(),
+  securityDepositPaise: z.number().int().nonnegative(),
+  startsAt: z.coerce.date(),
+  endsAt: z.coerce.date(),
+});
+
 const paymentInput = z.object({
   propertyId: z.string().uuid(),
   unitId: z.string().uuid().nullable().optional(),
@@ -50,6 +111,9 @@ const paymentInput = z.object({
   transactionId: z.string().trim().min(3).max(120),
   proofDocumentId: z.string().uuid().nullable().optional(),
 });
+const ticketMessageInput = z.object({ body: z.string().trim().min(1).max(5000) });
+const ticketStatusInput = z.object({ status: z.enum(['open', 'in_progress', 'replied', 'resolved', 'closed']) });
+const paymentRejectInput = z.object({ rejectionReason: z.string().trim().min(2).max(1000) });
 
 function send(response: ServerResponse, status: number, body: Json) {
   response.statusCode = status;
@@ -93,6 +157,13 @@ async function visiblePropertyIds(actor: Awaited<ReturnType<typeof authenticated
       .where(eq(properties.organizationId, actor.organizationId));
     return rows.map((row) => row.id);
   }
+  if (actor.role === 'tenant') {
+    const rows = await db
+      .select({ id: occupancies.propertyId })
+      .from(occupancies)
+      .where(eq(occupancies.userId, actor.userId));
+    return [...new Set(rows.map((row) => row.id))];
+  }
   const rows = await db
     .select({ id: propertyAssignments.propertyId })
     .from(propertyAssignments)
@@ -102,16 +173,41 @@ async function visiblePropertyIds(actor: Awaited<ReturnType<typeof authenticated
 
 async function portfolio(actor: Awaited<ReturnType<typeof authenticatedActor>>) {
   const propertyIds = await visiblePropertyIds(actor);
-  if (propertyIds.length === 0) return { actor, properties: [], floors: [], units: [], services: [], tickets: [] };
+  if (propertyIds.length === 0) {
+    const landRows = actor.role === 'builder'
+      ? await db.select().from(landAssets).where(eq(landAssets.organizationId, actor.organizationId))
+      : [];
+    const memberRows = await db.select({
+      userId: memberships.userId, role: memberships.role, contactNumber: memberships.contactNumber,
+      department: memberships.department, name: users.name, email: users.email,
+    }).from(memberships).innerJoin(users, eq(users.id, memberships.userId)).where(eq(memberships.organizationId, actor.organizationId));
+    return { actor, properties: [], landAssets: landRows, floors: [], units: [], services: [], payments: [], tickets: [], ticketMessages: [], members: memberRows, assignments: [], occupancies: [], leases: [] };
+  }
 
-  const [propertyRows, floorRows, unitRows, serviceRows, ticketRows] = await Promise.all([
+  const [propertyRows, landRows, floorRows, unitRows, serviceRows, paymentRows, ticketRows, memberRows, assignmentRows, occupancyRows] = await Promise.all([
     db.select().from(properties).where(inArray(properties.id, propertyIds)),
+    actor.role === 'builder'
+      ? db.select().from(landAssets).where(eq(landAssets.organizationId, actor.organizationId))
+      : Promise.resolve([]),
     db.select().from(floors).where(inArray(floors.propertyId, propertyIds)),
     db.select().from(units).where(inArray(units.propertyId, propertyIds)),
     db.select().from(serviceRecords).where(inArray(serviceRecords.propertyId, propertyIds)),
+    db.select().from(paymentSubmissions).where(inArray(paymentSubmissions.propertyId, propertyIds)),
     db.select().from(tickets).where(inArray(tickets.propertyId, propertyIds)),
+    db.select({
+      userId: memberships.userId, role: memberships.role, contactNumber: memberships.contactNumber,
+      department: memberships.department, name: users.name, email: users.email,
+    }).from(memberships).innerJoin(users, eq(users.id, memberships.userId)).where(eq(memberships.organizationId, actor.organizationId)),
+    db.select().from(propertyAssignments).where(inArray(propertyAssignments.propertyId, propertyIds)),
+    db.select().from(occupancies).where(inArray(occupancies.propertyId, propertyIds)),
   ]);
-  return { actor, properties: propertyRows, floors: floorRows, units: unitRows, services: serviceRows, tickets: ticketRows };
+  const messageRows = ticketRows.length
+    ? await db.select().from(ticketMessages).where(inArray(ticketMessages.ticketId, ticketRows.map((ticket) => ticket.id)))
+    : [];
+  const leaseRows = occupancyRows.length
+    ? await db.select().from(leases).where(inArray(leases.occupancyId, occupancyRows.map((item) => item.id)))
+    : [];
+  return { actor, properties: propertyRows, landAssets: landRows, floors: floorRows, units: unitRows, services: serviceRows, payments: paymentRows, tickets: ticketRows, ticketMessages: messageRows, members: memberRows, assignments: assignmentRows, occupancies: occupancyRows, leases: leaseRows };
 }
 
 async function route(request: IncomingMessage, response: ServerResponse) {
@@ -162,6 +258,153 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     return send(response, 201, created);
   }
 
+  if (method === 'PATCH' && resource === 'properties' && id) {
+    requireRole(actor, ['builder']);
+    const input = propertyInput.parse(await readJson(request));
+    const [updated] = await db.update(properties).set({ ...input, updatedAt: new Date() }).where(and(
+      eq(properties.id, id), eq(properties.organizationId, actor.organizationId),
+    )).returning();
+    if (!updated) return send(response, 404, { error: 'Property not found' });
+    await writeAudit({ actor, action: 'property.update', entityType: 'property', entityId: id, requestId, ipAddress, after: updated });
+    return send(response, 200, updated);
+  }
+
+  if (method === 'POST' && resource === 'land-assets' && !id) {
+    requireRole(actor, ['builder']);
+    const input = landInput.parse(await readJson(request));
+    const [created] = await db.insert(landAssets).values({ ...input, organizationId: actor.organizationId }).returning();
+    await writeAudit({ actor, action: 'land.create', entityType: 'land_asset', entityId: created.id, requestId, ipAddress, after: created });
+    return send(response, 201, created);
+  }
+
+  if (method === 'PATCH' && resource === 'land-assets' && id) {
+    requireRole(actor, ['builder']);
+    const input = landInput.parse(await readJson(request));
+    const [updated] = await db.update(landAssets).set({ ...input, updatedAt: new Date() }).where(and(
+      eq(landAssets.id, id), eq(landAssets.organizationId, actor.organizationId),
+    )).returning();
+    if (!updated) return send(response, 404, { error: 'Land asset not found' });
+    await writeAudit({ actor, action: 'land.update', entityType: 'land_asset', entityId: id, requestId, ipAddress, after: updated });
+    return send(response, 200, updated);
+  }
+
+  if (method === 'POST' && resource === 'floors' && !id) {
+    requireRole(actor, ['builder']);
+    const input = floorInput.parse(await readJson(request));
+    await requirePropertyAccess(actor, input.propertyId);
+    const [created] = await db.insert(floors).values(input).returning();
+    await writeAudit({ actor, action: 'floor.create', entityType: 'floor', entityId: created.id, requestId, ipAddress, after: created });
+    return send(response, 201, created);
+  }
+
+  if (method === 'PATCH' && resource === 'floors' && id) {
+    requireRole(actor, ['builder']);
+    const input = floorInput.parse(await readJson(request));
+    await requirePropertyAccess(actor, input.propertyId);
+    const [updated] = await db.update(floors).set({ ...input, updatedAt: new Date() }).where(eq(floors.id, id)).returning();
+    if (!updated) return send(response, 404, { error: 'Floor not found' });
+    await writeAudit({ actor, action: 'floor.update', entityType: 'floor', entityId: id, requestId, ipAddress, after: updated });
+    return send(response, 200, updated);
+  }
+
+  if (method === 'POST' && resource === 'units' && !id) {
+    requireRole(actor, ['builder']);
+    const input = unitInput.parse(await readJson(request));
+    await requirePropertyAccess(actor, input.propertyId);
+    const [created] = await db.insert(units).values(input).returning();
+    await writeAudit({ actor, action: 'unit.create', entityType: 'unit', entityId: created.id, requestId, ipAddress, after: created });
+    return send(response, 201, created);
+  }
+
+  if (method === 'PATCH' && resource === 'units' && id) {
+    requireRole(actor, ['builder']);
+    const input = unitInput.parse(await readJson(request));
+    await requirePropertyAccess(actor, input.propertyId);
+    const [updated] = await db.update(units).set({ ...input, updatedAt: new Date() }).where(eq(units.id, id)).returning();
+    if (!updated) return send(response, 404, { error: 'Unit not found' });
+    await writeAudit({ actor, action: 'unit.update', entityType: 'unit', entityId: id, requestId, ipAddress, after: updated });
+    return send(response, 200, updated);
+  }
+
+  if (method === 'POST' && resource === 'service-records' && !id) {
+    requireRole(actor, ['builder', 'manager']);
+    const input = serviceInput.parse(await readJson(request));
+    await requirePropertyAccess(actor, input.propertyId);
+    const [created] = await db.insert(serviceRecords).values({
+      ...input,
+      organizationId: actor.organizationId,
+    }).returning();
+    await writeAudit({ actor, action: 'service.create', entityType: 'service_record', entityId: created.id, requestId, ipAddress, after: created });
+    return send(response, 201, created);
+  }
+
+  if (method === 'POST' && resource === 'managers' && !id) {
+    requireRole(actor, ['builder']);
+    const input = managerInput.parse(await readJson(request));
+    const [targetUser] = await db.select().from(users).where(eq(users.email, input.email.toLowerCase())).limit(1);
+    if (!targetUser) return send(response, 409, { error: 'This manager must create an account first using the same email address' });
+    await db.transaction(async (tx) => {
+      await tx.insert(memberships).values({
+        organizationId: actor.organizationId, userId: targetUser.id, role: 'manager',
+        contactNumber: input.contactNumber, status: 'active',
+      }).onConflictDoUpdate({
+        target: [memberships.organizationId, memberships.userId],
+        set: { role: 'manager', contactNumber: input.contactNumber, status: 'active', updatedAt: new Date() },
+      });
+      await tx.delete(propertyAssignments).where(eq(propertyAssignments.userId, targetUser.id));
+      if (input.propertyIds.length) {
+        await tx.insert(propertyAssignments).values(input.propertyIds.map((propertyId) => ({ userId: targetUser.id, propertyId })));
+      }
+    });
+    await writeAudit({ actor, action: 'manager.assign', entityType: 'membership', entityId: targetUser.id, requestId, ipAddress, after: input });
+    return send(response, 201, { userId: targetUser.id, name: targetUser.name, email: targetUser.email });
+  }
+
+  if (method === 'POST' && resource === 'occupancies' && !id) {
+    requireRole(actor, ['builder', 'manager']);
+    const input = occupancyInput.parse(await readJson(request));
+    await requirePropertyAccess(actor, input.propertyId);
+    const [targetUser] = await db.select().from(users).where(eq(users.email, input.email.toLowerCase())).limit(1);
+    const result = await db.transaction(async (tx) => {
+      if (targetUser) {
+        await tx.insert(memberships).values({
+          organizationId: actor.organizationId, userId: targetUser.id, role: 'tenant',
+          contactNumber: input.contactNumber, status: 'active',
+        }).onConflictDoUpdate({
+          target: [memberships.organizationId, memberships.userId],
+          set: { role: 'tenant', contactNumber: input.contactNumber, status: 'active', updatedAt: new Date() },
+        });
+      }
+      const [occupancy] = await tx.insert(occupancies).values({
+        organizationId: actor.organizationId, propertyId: input.propertyId, unitId: input.unitId,
+        userId: targetUser?.id, occupantType: input.occupantType, displayName: input.displayName,
+        email: input.email.toLowerCase(), contactNumber: input.contactNumber,
+        startDate: input.startsAt, endDate: input.endsAt,
+      }).returning();
+      const [lease] = await tx.insert(leases).values({
+        occupancyId: occupancy.id, monthlyRentPaise: input.monthlyRentPaise,
+        securityDepositPaise: input.securityDepositPaise, startsAt: input.startsAt,
+        endsAt: input.endsAt, status: 'active',
+      }).returning();
+      await tx.update(units).set({ occupancyStatus: 'occupied', updatedAt: new Date() }).where(eq(units.id, input.unitId));
+      return { occupancy, lease };
+    });
+    await writeAudit({ actor, action: 'occupancy.create', entityType: 'occupancy', entityId: result.occupancy.id, requestId, ipAddress, after: result });
+    return send(response, 201, result);
+  }
+
+  if (method === 'PATCH' && resource === 'service-records' && id) {
+    requireRole(actor, ['builder', 'manager']);
+    const input = serviceInput.parse(await readJson(request));
+    await requirePropertyAccess(actor, input.propertyId);
+    const [updated] = await db.update(serviceRecords).set({ ...input, updatedAt: new Date() }).where(and(
+      eq(serviceRecords.id, id), eq(serviceRecords.organizationId, actor.organizationId),
+    )).returning();
+    if (!updated) return send(response, 404, { error: 'Service record not found' });
+    await writeAudit({ actor, action: 'service.update', entityType: 'service_record', entityId: id, requestId, ipAddress, after: updated });
+    return send(response, 200, updated);
+  }
+
   if (method === 'POST' && resource === 'tickets' && !id) {
     const input = ticketInput.parse(await readJson(request));
     await requirePropertyAccess(actor, input.propertyId);
@@ -180,6 +423,34 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     });
     await writeAudit({ actor, action: 'ticket.create', entityType: 'ticket', entityId: created.id, requestId, ipAddress, after: created });
     return send(response, 201, created);
+  }
+
+  if (method === 'POST' && resource === 'tickets' && id && action === 'messages') {
+    const input = ticketMessageInput.parse(await readJson(request));
+    const [ticket] = await db.select().from(tickets).where(and(
+      eq(tickets.id, id), eq(tickets.organizationId, actor.organizationId),
+    )).limit(1);
+    if (!ticket) return send(response, 404, { error: 'Ticket not found' });
+    await requirePropertyAccess(actor, ticket.propertyId);
+    const [message] = await db.insert(ticketMessages).values({ ticketId: id, senderUserId: actor.userId, body: input.body }).returning();
+    await db.update(tickets).set({
+      status: actor.role === 'builder' || actor.role === 'manager' ? 'replied' : 'open',
+      updatedAt: new Date(),
+    }).where(eq(tickets.id, id));
+    return send(response, 201, message);
+  }
+
+  if (method === 'PATCH' && resource === 'tickets' && id && action === 'status') {
+    requireRole(actor, ['builder', 'manager', 'staff']);
+    const input = ticketStatusInput.parse(await readJson(request));
+    const [ticket] = await db.select().from(tickets).where(and(
+      eq(tickets.id, id), eq(tickets.organizationId, actor.organizationId),
+    )).limit(1);
+    if (!ticket) return send(response, 404, { error: 'Ticket not found' });
+    await requirePropertyAccess(actor, ticket.propertyId);
+    const [updated] = await db.update(tickets).set({ status: input.status, updatedAt: new Date() }).where(eq(tickets.id, id)).returning();
+    await writeAudit({ actor, action: 'ticket.status', entityType: 'ticket', entityId: id, requestId, ipAddress, after: updated });
+    return send(response, 200, updated);
   }
 
   if (method === 'POST' && resource === 'payments' && !id) {
@@ -229,6 +500,23 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     });
     await writeAudit({ actor, action: 'payment.approve', entityType: 'payment_submission', entityId: result.id, requestId, ipAddress, after: result });
     return send(response, 200, result);
+  }
+
+  if (method === 'POST' && resource === 'payments' && id && action === 'reject') {
+    requireRole(actor, ['builder', 'manager']);
+    const input = paymentRejectInput.parse(await readJson(request));
+    const [payment] = await db.select().from(paymentSubmissions).where(and(
+      eq(paymentSubmissions.id, id), eq(paymentSubmissions.organizationId, actor.organizationId),
+    )).limit(1);
+    if (!payment) return send(response, 404, { error: 'Payment not found' });
+    await requirePropertyAccess(actor, payment.propertyId);
+    if (payment.status !== 'pending') return send(response, 409, { error: 'Only pending payments can be rejected' });
+    const [updated] = await db.update(paymentSubmissions).set({
+      status: 'rejected', rejectionReason: input.rejectionReason,
+      reviewedByUserId: actor.userId, reviewedAt: new Date(), updatedAt: new Date(),
+    }).where(eq(paymentSubmissions.id, id)).returning();
+    await writeAudit({ actor, action: 'payment.reject', entityType: 'payment_submission', entityId: id, requestId, ipAddress, after: updated });
+    return send(response, 200, updated);
   }
 
   return send(response, 404, { error: 'Route not found' });
