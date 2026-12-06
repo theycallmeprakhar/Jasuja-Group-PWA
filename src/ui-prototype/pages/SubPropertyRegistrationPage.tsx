@@ -11,6 +11,7 @@ import {
 import { BRAND } from '../../config/brand';
 import { SubPropertyRecord, SubPropertyType } from '../../mock/types';
 import { SubPropertyFormInput, useJasujaStore } from '../../state/JasujaStore';
+import { createUnit, getPortfolio, updateUnit as updateUnitApi } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input, Select } from '../primitives/Input';
@@ -39,7 +40,7 @@ export function SubPropertyFormPanel({
   onClose,
   onSaved,
 }: SubPropertyFormModalProps) {
-  const { properties, floors, parkingSlots, addSubProperty, updateSubProperty } = useJasujaStore();
+  const { properties, floors, parkingSlots, hydratePortfolio } = useJasujaStore();
 
   const initialPropertyId =
     editingUnit?.propertyId ?? lockedPropertyId ?? properties[0]?.id ?? '';
@@ -105,7 +106,7 @@ export function SubPropertyFormPanel({
 
   const labelSingular = unitType === 'flat' ? 'Flat' : 'Shop';
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const payload: SubPropertyFormInput = {
       ...form,
@@ -116,17 +117,22 @@ export function SubPropertyFormPanel({
       parkingSlotId: form.parkingAvailable ? form.parkingSlotId : null,
     };
 
-    const res = editingUnit
-      ? updateSubProperty(editingUnit.id, payload)
-      : addSubProperty(payload);
-
-    if (!res.ok) {
-      setError(res.error);
-      return;
-    }
-
     setError(null);
-    onSaved(res.data, Boolean(editingUnit));
+    try {
+      const apiPayload = {
+        propertyId: payload.propertyId, floorId: payload.floorId, unitType: payload.type,
+        unitNumber: payload.unitNumber, carpetAreaSqFt: Number(payload.carpetAreaSqFt),
+        builtUpAreaSqFt: Number(payload.builtUpAreaSqFt), balconyAreaSqFt: Number(payload.balconyAreaSqFt),
+        occupancyStatus: payload.occupancyStatus,
+      };
+      const saved = editingUnit
+        ? await updateUnitApi(editingUnit.id, apiPayload)
+        : await createUnit(apiPayload);
+      hydratePortfolio(await getPortfolio());
+      onSaved({ ...payload, id: saved.id }, Boolean(editingUnit));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : `Unable to save ${labelSingular.toLowerCase()}`);
+    }
   };
 
   return (
@@ -617,3 +623,4 @@ export function SubPropertyRegistrationPage({
     </div>
   );
 }
+
