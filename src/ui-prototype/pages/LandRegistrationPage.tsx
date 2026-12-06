@@ -1,0 +1,367 @@
+import React, { useMemo, useState } from 'react';
+import { Building2, Edit3, LandPlot, MapPin, Plus, Search, X } from 'lucide-react';
+import { BRAND } from '../../config/brand';
+import { LandAssetRecord } from '../../mock/types';
+import { LandFormInput, useJasujaStore } from '../../state/JasujaStore';
+import { Button } from '../primitives/Button';
+import { Card } from '../primitives/Card';
+import { Input, Select } from '../primitives/Input';
+
+export interface LandRegistrationPageProps {
+  onOpenProperty: (propertyId: string) => void;
+  onToast: (title: string, detail?: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
+}
+
+const EMPTY_LAND_FORM: LandFormInput = {
+  name: '',
+  location: '',
+  surveyOrPlotNumber: '',
+  totalAreaSqFt: 20000,
+  linkedPropertyId: null,
+};
+
+export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrationPageProps) {
+  const { landAssets, properties, addLandAsset, updateLandAsset } = useJasujaStore();
+
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'undeveloped' | 'linked'>('all');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingLand, setEditingLand] = useState<LandAssetRecord | null>(null);
+  const [form, setForm] = useState<LandFormInput>(EMPTY_LAND_FORM);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const selectableProperties = useMemo(() => {
+    return properties.filter(
+      (p) => p.linkedLandId === null || p.linkedLandId === editingLand?.id
+    );
+  }, [properties, editingLand]);
+
+  const filteredLands = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return landAssets.filter((l) => {
+      if (statusFilter === 'undeveloped' && l.linkedPropertyId !== null) return false;
+      if (statusFilter === 'linked' && l.linkedPropertyId === null) return false;
+      if (!q) return true;
+      const linkedProp = properties.find((p) => p.id === l.linkedPropertyId);
+      return (
+        l.id.toLowerCase().includes(q) ||
+        l.name.toLowerCase().includes(q) ||
+        l.location.toLowerCase().includes(q) ||
+        l.surveyOrPlotNumber.toLowerCase().includes(q) ||
+        (linkedProp?.name.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [landAssets, statusFilter, search, properties]);
+
+  const totalLandArea = useMemo(
+    () => landAssets.reduce((sum, l) => sum + l.totalAreaSqFt, 0),
+    [landAssets]
+  );
+  const undevelopedCount = landAssets.filter((l) => l.linkedPropertyId === null).length;
+
+  const openAdd = () => {
+    setEditingLand(null);
+    setForm(EMPTY_LAND_FORM);
+    setFormError(null);
+    setFormOpen(true);
+  };
+
+  const openEdit = (land: LandAssetRecord) => {
+    setEditingLand(land);
+    setForm({
+      name: land.name,
+      location: land.location,
+      surveyOrPlotNumber: land.surveyOrPlotNumber,
+      totalAreaSqFt: land.totalAreaSqFt,
+      linkedPropertyId: land.linkedPropertyId,
+    });
+    setFormError(null);
+    setFormOpen(true);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = editingLand
+      ? updateLandAsset(editingLand.id, form)
+      : addLandAsset(form);
+
+    if (!res.ok) {
+      setFormError(res.error);
+      return;
+    }
+
+    onToast(
+      editingLand ? 'Land asset updated' : 'Land asset registered',
+      `${res.data.id} · ${res.data.name} saved under ${BRAND.name}.`,
+      'success'
+    );
+    setFormOpen(false);
+    setEditingLand(null);
+    setFormError(null);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#0F172A]">
+            Land Registration
+          </h1>
+          <p className="text-sm text-[#475569] mt-1">
+            Register independent undeveloped land assets and land parcels linked to constructed{' '}
+            {BRAND.name} properties without duplicating land records.
+          </p>
+        </div>
+        <Button variant="primary" leftIcon={<Plus className="w-4 h-4" />} onClick={openAdd}>
+          Register Land Asset
+        </Button>
+      </div>
+
+      {/* Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <Card padding="sm">
+          <p className="text-xs text-[#64748B]">Total Land Assets</p>
+          <p className="font-mono-num text-2xl font-semibold text-[#0F172A] mt-1">
+            {landAssets.length}
+          </p>
+          <p className="text-xs text-[#64748B] mt-0.5">
+            {undevelopedCount} independent undeveloped · {landAssets.length - undevelopedCount} linked
+          </p>
+        </Card>
+        <Card padding="sm">
+          <p className="text-xs text-[#64748B]">Total Land Bank Area</p>
+          <p className="font-mono-num text-2xl font-semibold text-[#0F172A] mt-1">
+            {totalLandArea.toLocaleString('en-IN')}
+          </p>
+          <p className="text-xs text-[#64748B] mt-0.5">{BRAND.areaUnit} across Pune</p>
+        </Card>
+        <Card padding="sm">
+          <p className="text-xs text-[#64748B]">Independent Parcels</p>
+          <p className="font-mono-num text-2xl font-semibold text-[#047857] mt-1">
+            {undevelopedCount}
+          </p>
+          <p className="text-xs text-[#64748B] mt-0.5">Available to link to future properties</p>
+        </Card>
+      </div>
+
+      {/* Add / Edit Land Form */}
+      {formOpen && (
+        <Card padding="lg" className="border-[#A7F3D0]">
+          <div className="flex items-start justify-between gap-4 pb-4 mb-5 border-b border-[#E2E8F0]">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-[#0F172A]">
+                {editingLand ? `Edit Land Asset · ${editingLand.id}` : 'Register New Land Asset'}
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Land records may remain independent (undeveloped) or link optionally to one registered property.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFormOpen(false)}
+              aria-label="Close land registration form"
+              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F3] hover:text-[#0F172A] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <Input
+                label="Land Name / Reference *"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="e.g. Wakad Highway Corner Plot"
+                required
+              />
+              <Input
+                label="Survey or Plot Number *"
+                value={form.surveyOrPlotNumber}
+                onChange={(e) => setForm({ ...form, surveyOrPlotNumber: e.target.value })}
+                placeholder="e.g. S.No. 114 / Plot 8"
+                required
+              />
+              <Input
+                label={`Total Land Area (${BRAND.areaUnit}) *`}
+                type="number"
+                min={1}
+                step="any"
+                value={form.totalAreaSqFt}
+                onChange={(e) => setForm({ ...form, totalAreaSqFt: Number(e.target.value) })}
+                required
+              />
+              <div className="md:col-span-2">
+                <Input
+                  label="Land Location / Address *"
+                  value={form.location}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  placeholder="Locality, road, Pune"
+                  required
+                />
+              </div>
+              <Select
+                label="Linked Property (Optional)"
+                value={form.linkedPropertyId ?? ''}
+                onChange={(e) => setForm({ ...form, linkedPropertyId: e.target.value || null })}
+                options={[
+                  { value: '', label: 'Independent / Undeveloped Land' },
+                  ...selectableProperties.map((p) => ({
+                    value: p.id,
+                    label: `${p.id} · ${p.name}`,
+                  })),
+                ]}
+              />
+            </div>
+
+            {formError && (
+              <div
+                className="rounded-[12px] bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 text-xs font-medium text-[#991B1B]"
+                role="alert"
+              >
+                {formError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">
+              <Button variant="secondary" onClick={() => setFormOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary">
+                {editingLand ? 'Save Land Changes' : 'Register Land Asset'}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {/* Search & Status Filter */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search
+            className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by Land ID, name, survey/plot no., or location..."
+            aria-label="Search land assets"
+            className="min-h-[44px] w-full rounded-[12px] bg-white pl-10 pr-4 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] border border-[#CBD5E1] focus:border-[#047857] focus:outline-none"
+          />
+        </div>
+
+        <div
+          className="flex items-center gap-1 p-1 bg-[#F1F5F3] rounded-[12px] border border-[#E2E8F0]"
+          role="group"
+          aria-label="Filter land linkage"
+        >
+          {[
+            { id: 'all', label: 'All Land' },
+            { id: 'undeveloped', label: 'Independent / Undeveloped' },
+            { id: 'linked', label: 'Linked to Property' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id as typeof statusFilter)}
+              className={`min-h-[36px] px-3 rounded-[9px] text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                statusFilter === tab.id
+                  ? 'bg-white text-[#0F172A] shadow-xs border border-[#E2E8F0]'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Table */}
+      <Card padding="none" className="overflow-hidden">
+        {filteredLands.length === 0 ? (
+          <div className="p-10 text-center space-y-2">
+            <LandPlot className="w-8 h-8 text-[#94A3B8] mx-auto" aria-hidden="true" />
+            <h2 className="font-display text-base font-semibold text-[#0F172A]">
+              No matching land assets found
+            </h2>
+            <p className="text-sm text-[#64748B]">
+              Register a new land parcel or clear your active search and filter selections.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium text-[#475569]">
+                  <th className="py-3 px-4">Land ID</th>
+                  <th className="py-3 px-4">Land Name / Reference</th>
+                  <th className="py-3 px-4">Survey / Plot No.</th>
+                  <th className="py-3 px-4">Location</th>
+                  <th className="py-3 px-4 text-right">Total Area ({BRAND.areaUnit})</th>
+                  <th className="py-3 px-4">Linked Property</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {filteredLands.map((land) => {
+                  const linkedProp = land.linkedPropertyId
+                    ? properties.find((p) => p.id === land.linkedPropertyId)
+                    : null;
+                  return (
+                    <tr key={land.id} className="hover:bg-[#F8FAFC]">
+                      <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
+                        {land.id}
+                      </td>
+                      <td className="py-3 px-4 font-semibold text-[#0F172A]">{land.name}</td>
+                      <td className="py-3 px-4 font-mono-num text-xs text-[#334155]">
+                        {land.surveyOrPlotNumber}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-[#475569]">
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" aria-hidden="true" />
+                          <span>{land.location}</span>
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono-num font-medium text-[#0F172A]">
+                        {land.totalAreaSqFt.toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3 px-4 text-xs">
+                        {linkedProp ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenProperty(linkedProp.id)}
+                            className="inline-flex items-center gap-1.5 font-medium text-[#047857] hover:underline cursor-pointer"
+                          >
+                            <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              {linkedProp.name} ({linkedProp.id})
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="text-[#64748B]">Independent / Undeveloped</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+                          onClick={() => openEdit(land)}
+                        >
+                          Edit
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}

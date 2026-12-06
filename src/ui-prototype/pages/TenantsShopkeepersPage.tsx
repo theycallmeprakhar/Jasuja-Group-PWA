@@ -1,0 +1,750 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Building2,
+  FileText,
+  Home,
+  LogIn,
+  Search,
+  Store,
+  Upload,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { OccupantType, RentAgreementRecord, UserRecord } from '../../mock/types';
+import { useJasujaStore } from '../../state/JasujaStore';
+import { readFileAsDataUrl } from '../../utils/documentHelpers';
+import { AgreementPdfModal } from '../primitives/AgreementPdfModal';
+import { Badge } from '../primitives/Badge';
+import { Button } from '../primitives/Button';
+import { Card } from '../primitives/Card';
+import { Input, Select } from '../primitives/Input';
+
+export interface TenantsShopkeepersPageProps {
+  activeUser: UserRecord;
+  visiblePropertyIds: string[];
+  onSwitchUser?: (userId: string) => void;
+  onToast: (tone: 'success' | 'warning' | 'error' | 'info', title: string, detail?: string) => void;
+}
+
+export function TenantsShopkeepersPage({
+  activeUser,
+  visiblePropertyIds,
+  onSwitchUser,
+  onToast,
+}: TenantsShopkeepersPageProps) {
+  const {
+    properties,
+    subProperties,
+    occupants,
+    services,
+    onboardOccupant,
+    attachRentAgreementPdf,
+  } = useJasujaStore();
+
+  const [typeFilter, setTypeFilter] = useState<'all' | OccupantType>('all');
+  const [propertyFilter, setPropertyFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [viewingAgreement, setViewingAgreement] = useState<RentAgreementRecord | null>(null);
+
+  const visibleProperties = useMemo(
+    () => properties.filter((p) => visiblePropertyIds.includes(p.id)),
+    [properties, visiblePropertyIds]
+  );
+
+  // Onboarding Drawer Form State
+  const [occupantType, setOccupantType] = useState<OccupantType>('tenant');
+  const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
+  const [contactNumber, setContactNumber] = useState('+91 98230 ');
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>(
+    visibleProperties[0]?.id ?? ''
+  );
+  const [selectedUnitId, setSelectedUnitId] = useState<string>('');
+  const [monthlyRent, setMonthlyRent] = useState<string>('32000');
+  const [securityDeposit, setSecurityDeposit] = useState<string>('96000');
+  const [startDate, setStartDate] = useState<string>('2026-12-01');
+  const [endDate, setEndDate] = useState<string>('2027-11-30');
+  const [pdfFileMeta, setPdfFileMeta] = useState<{
+    name: string;
+    sizeKb: number;
+    url: string;
+  } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Units belonging to selectedPropertyId, prioritized by matching occupantType
+  const availableUnitsForProperty = useMemo(() => {
+    const propUnits = subProperties.filter((u) => u.propertyId === selectedPropertyId);
+    const preferredType = occupantType === 'shopkeeper' ? 'shop' : 'flat';
+    return [...propUnits].sort((a, b) => {
+      const aMatch = a.type === preferredType ? 0 : 1;
+      const bMatch = b.type === preferredType ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+      const aVac = a.occupancyStatus === 'vacant' ? 0 : 1;
+      const bVac = b.occupancyStatus === 'vacant' ? 0 : 1;
+      if (aVac !== bVac) return aVac - bVac;
+      return a.unitNumber.localeCompare(b.unitNumber);
+    });
+  }, [subProperties, selectedPropertyId, occupantType]);
+
+  const effectiveUnitId = useMemo(() => {
+    if (availableUnitsForProperty.some((u) => u.id === selectedUnitId)) {
+      return selectedUnitId;
+    }
+    return availableUnitsForProperty[0]?.id ?? '';
+  }, [availableUnitsForProperty, selectedUnitId]);
+
+  const scopedOccupants = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return occupants.filter((o) => {
+      if (!visiblePropertyIds.includes(o.propertyId)) return false;
+      if (typeFilter !== 'all' && o.occupantType !== typeFilter) return false;
+      if (propertyFilter !== 'all' && o.propertyId !== propertyFilter) return false;
+      if (q) {
+        const unit = subProperties.find((u) => u.id === o.subPropertyId);
+        const prop = properties.find((p) => p.id === o.propertyId);
+        const hay = `${o.displayName} ${o.email} ${o.contactNumber} ${unit?.unitNumber ?? ''} ${prop?.name ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [occupants, visiblePropertyIds, typeFilter, propertyFilter, searchQuery, subProperties, properties]);
+
+  const stats = useMemo(() => {
+    const allScoped = occupants.filter((o) => visiblePropertyIds.includes(o.propertyId));
+    const tenantsCount = allScoped.filter((o) => o.occupantType === 'tenant').length;
+    const shopkeepersCount = allScoped.filter((o) => o.occupantType === 'shopkeeper').length;
+    const withPdfCount = allScoped.filter((o) => {
+      const agr = services.rentAgreements.find((a) => a.id === o.agreementId);
+      return Boolean(agr?.agreementPdfName || agr?.agreementPdfUrl);
+    }).length;
+    return {
+      total: allScoped.length,
+      tenantsCount,
+      shopkeepersCount,
+      withPdfCount,
+    };
+  }, [occupants, visiblePropertyIds, services.rentAgreements]);
+
+  const openOnboardingDrawer = (presetType: OccupantType = 'tenant') => {
+    setOccupantType(presetType);
+    setDisplayName('');
+    setEmail('');
+    setContactNumber('+91 98230 ');
+    const defaultPropId =
+      propertyFilter !== 'all' ? propertyFilter : (visibleProperties[0]?.id ?? '');
+    setSelectedPropertyId(defaultPropId);
+    setSelectedUnitId('');
+    setMonthlyRent(presetType === 'shopkeeper' ? '48000' : '32000');
+    setSecurityDeposit(presetType === 'shopkeeper' ? '150000' : '96000');
+    setPdfFileMeta(null);
+    setFormError(null);
+    setDrawerOpen(true);
+  };
+
+  const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setFormError('Rent agreement upload must be a valid PDF file (.pdf).');
+      return;
+    }
+    setFormError(null);
+    try {
+      const url = await readFileAsDataUrl(file);
+      setPdfFileMeta({
+        name: file.name,
+        sizeKb: Math.max(1, Math.round(file.size / 1024)),
+        url,
+      });
+    } catch {
+      setFormError('Failed to read the selected PDF file.');
+    }
+  };
+
+  const handleOnboardSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!selectedPropertyId || !visiblePropertyIds.includes(selectedPropertyId)) {
+      setFormError('Select a property within your assigned scope.');
+      return;
+    }
+    if (!effectiveUnitId) {
+      setFormError('Select a flat or shop unit to link with this occupant.');
+      return;
+    }
+
+    const res = onboardOccupant({
+      occupantType,
+      displayName,
+      email,
+      contactNumber,
+      propertyId: selectedPropertyId,
+      subPropertyId: effectiveUnitId,
+      monthlyRent: Number(monthlyRent),
+      securityDeposit: Number(securityDeposit),
+      startDate,
+      endDate,
+      agreementPdfName: pdfFileMeta?.name,
+      agreementPdfSizeKb: pdfFileMeta?.sizeKb,
+      agreementPdfUrl: pdfFileMeta?.url,
+    });
+
+    if (!res.ok) {
+      setFormError(res.error);
+      return;
+    }
+
+    onToast(
+      'success',
+      `${occupantType === 'shopkeeper' ? 'Shopkeeper' : 'Tenant'} onboarded`,
+      `${res.data.displayName} is now linked to the unit with an active portal account and rent agreement.`
+    );
+    setDrawerOpen(false);
+  };
+
+  const viewingPropName = viewingAgreement
+    ? (properties.find((p) => p.id === viewingAgreement.propertyId)?.name ?? viewingAgreement.propertyId)
+    : '';
+  const viewingUnit = viewingAgreement
+    ? subProperties.find((u) => u.id === viewingAgreement.subPropertyId)
+    : null;
+  const viewingUnitLabel = viewingUnit
+    ? `${viewingUnit.type === 'flat' ? 'Flat' : 'Shop'} ${viewingUnit.unitNumber}`
+    : '';
+
+  return (
+    <div className="space-y-6">
+      {/* Header Row */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-[13px] font-medium text-[#047857]">
+            {activeUser.role === 'builder'
+              ? 'Organization-Wide Occupant Registry'
+              : 'Assigned Properties Occupant Registry'}
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#0F172A] mt-1">
+            Tenants &amp; Shopkeepers
+          </h1>
+          <p className="text-sm text-[#475569] mt-1">
+            Onboard residential tenants and commercial shopkeepers, link them to registered units,
+            and attach signed rent agreement PDFs.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<Store className="w-4 h-4" />}
+            onClick={() => openOnboardingDrawer('shopkeeper')}
+          >
+            Add Shopkeeper
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            leftIcon={<UserPlus className="w-4 h-4" />}
+            onClick={() => openOnboardingDrawer('tenant')}
+          >
+            Add Tenant / Shopkeeper
+          </Button>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card padding="sm">
+          <p className="text-xs font-medium text-[#64748B]">Total Active Occupants</p>
+          <p className="font-mono text-2xl font-semibold text-[#0F172A] tabular-nums mt-1">
+            {stats.total}
+          </p>
+          <p className="text-xs text-[#64748B] mt-1">Portal login enabled</p>
+        </Card>
+        <Card padding="sm">
+          <p className="text-xs font-medium text-[#64748B]">Residential Tenants</p>
+          <p className="font-mono text-2xl font-semibold text-[#047857] tabular-nums mt-1">
+            {stats.tenantsCount}
+          </p>
+          <p className="text-xs text-[#64748B] mt-1">Linked to registered flats</p>
+        </Card>
+        <Card padding="sm">
+          <p className="text-xs font-medium text-[#64748B]">Commercial Shopkeepers</p>
+          <p className="font-mono text-2xl font-semibold text-[#0F766E] tabular-nums mt-1">
+            {stats.shopkeepersCount}
+          </p>
+          <p className="text-xs text-[#64748B] mt-1">Linked to commercial shops</p>
+        </Card>
+        <Card padding="sm">
+          <p className="text-xs font-medium text-[#64748B]">Agreement PDFs on File</p>
+          <p className="font-mono text-2xl font-semibold text-[#0F172A] tabular-nums mt-1">
+            {stats.withPdfCount}/{stats.total}
+          </p>
+          <p className="text-xs text-[#64748B] mt-1">Viewable &amp; downloadable</p>
+        </Card>
+      </div>
+
+      {/* Filters & Table */}
+      <Card padding="none" className="overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="inline-flex rounded-[10px] bg-[#F1F5F3] p-1 border border-[#E2E8F0] self-start">
+            {(
+              [
+                { id: 'all', label: 'All Occupants' },
+                { id: 'tenant', label: 'Tenants' },
+                { id: 'shopkeeper', label: 'Shopkeepers' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setTypeFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer ${
+                  typeFilter === tab.id
+                    ? 'bg-white text-[#065F46] shadow-xs'
+                    : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {visibleProperties.length > 1 && (
+              <select
+                value={propertyFilter}
+                onChange={(e) => setPropertyFilter(e.target.value)}
+                aria-label="Filter by property"
+                className="min-h-[40px] rounded-[10px] border border-[#CBD5E1] bg-white px-3 text-xs font-medium text-[#0F172A] focus:border-[#047857] focus:outline-none"
+              >
+                <option value="all">All Visible Properties ({visibleProperties.length})</option>
+                {visibleProperties.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div className="relative min-w-[220px] flex-1 sm:flex-initial">
+              <Search
+                className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search name, unit, email..."
+                className="min-h-[40px] w-full rounded-[10px] border border-[#CBD5E1] bg-white pl-9 pr-3 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#047857] focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+
+        {scopedOccupants.length === 0 ? (
+          <div className="p-10 text-center">
+            <p className="text-sm font-medium text-[#0F172A]">
+              No matching tenants or shopkeepers found.
+            </p>
+            <p className="text-xs text-[#64748B] mt-1">
+              Use &ldquo;Add Tenant / Shopkeeper&rdquo; to onboard a new occupant with instant portal
+              access and rent agreement PDF.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                  <th className="py-3 px-4">Occupant</th>
+                  <th className="py-3 px-4">Category</th>
+                  <th className="py-3 px-4">Property &amp; Unit</th>
+                  <th className="py-3 px-4">Monthly Rent</th>
+                  <th className="py-3 px-4">Rent Agreement PDF</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0] text-sm">
+                {scopedOccupants.map((occ) => {
+                  const prop = properties.find((p) => p.id === occ.propertyId);
+                  const unit = subProperties.find((u) => u.id === occ.subPropertyId);
+                  const agreement = services.rentAgreements.find(
+                    (a) => a.id === occ.agreementId || a.subPropertyId === occ.subPropertyId
+                  );
+                  return (
+                    <tr key={occ.id} className="hover:bg-[#F8FAFC]/80 transition-colors">
+                      <td className="py-3.5 px-4">
+                        <p className="font-semibold text-[#0F172A]">{occ.displayName}</p>
+                        <p className="text-xs text-[#64748B] font-mono">
+                          {occ.email} · {occ.contactNumber}
+                        </p>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#334155]">
+                          {occ.occupantType === 'shopkeeper' ? (
+                            <Store className="w-3.5 h-3.5 text-[#0F766E]" aria-hidden="true" />
+                          ) : (
+                            <Home className="w-3.5 h-3.5 text-[#047857]" aria-hidden="true" />
+                          )}
+                          <span>
+                            {occ.occupantType === 'shopkeeper' ? 'Shopkeeper' : 'Resident Tenant'}
+                          </span>
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <p className="font-medium text-[#0F172A] flex items-center gap-1.5">
+                          <Building2 className="w-3.5 h-3.5 text-[#64748B]" aria-hidden="true" />
+                          <span>{prop?.name ?? occ.propertyId}</span>
+                        </p>
+                        <p className="text-xs text-[#64748B] font-mono">
+                          {unit
+                            ? `${unit.type === 'flat' ? 'Flat' : 'Shop'} ${unit.unitNumber}`
+                            : occ.subPropertyId}
+                        </p>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {agreement ? (
+                          <div>
+                            <p className="font-mono font-semibold text-[#0F172A] tabular-nums">
+                              ₹{agreement.monthlyRent.toLocaleString('en-IN')}
+                            </p>
+                            <p className="text-[11px] text-[#64748B] font-mono tabular-nums">
+                              Ends {agreement.endDate}
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-[#94A3B8]">—</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {agreement ? (
+                          <button
+                            type="button"
+                            onClick={() => setViewingAgreement(agreement)}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#047857] hover:text-[#065F46] hover:underline cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate max-w-[180px]">
+                              {agreement.agreementPdfName || `${agreement.id}.pdf`}
+                            </span>
+                          </button>
+                        ) : (
+                          <Badge label="No Agreement" tone="warning" icon="warning" />
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {agreement && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setViewingAgreement(agreement)}
+                            >
+                              PDF
+                            </Button>
+                          )}
+                          {onSwitchUser && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              leftIcon={<LogIn className="w-3.5 h-3.5" />}
+                              onClick={() => onSwitchUser(`USR-${occ.id}`)}
+                            >
+                              Open Portal
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {/* Slide-Over Onboarding Drawer */}
+      {drawerOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 bg-[#0F172A]/50 backdrop-blur-[2px] flex justify-end"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="onboard-occupant-title"
+          >
+            <div className="w-full max-w-xl bg-white h-full shadow-2xl border-l border-[#E2E8F0] flex flex-col">
+              <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between gap-3 bg-[#F8FAFC]">
+                <div>
+                  <h2
+                    id="onboard-occupant-title"
+                    className="font-display text-lg font-semibold text-[#0F172A]"
+                  >
+                    Add New Tenant or Shopkeeper
+                  </h2>
+                  <p className="text-xs text-[#64748B]">
+                    Links occupant to a unit, attaches Rent Agreement PDF, and activates instant
+                    portal login.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(false)}
+                  aria-label="Close onboarding drawer"
+                  className="p-2 rounded-lg text-[#64748B] hover:bg-[#E2E8F0]/60 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={handleOnboardSubmit}
+                className="flex-1 overflow-y-auto px-6 py-5 space-y-4"
+              >
+                {/* Occupant Type Toggle */}
+                <div>
+                  <label className="block text-sm font-medium text-[#0F172A] mb-1.5">
+                    Occupant Role
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setOccupantType('tenant')}
+                      className={`min-h-[48px] rounded-[12px] border px-3.5 py-2.5 flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+                        occupantType === 'tenant'
+                          ? 'bg-[#ECFDF5] border-[#047857] text-[#065F46]'
+                          : 'bg-white border-[#CBD5E1] text-[#334155] hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <Home className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <div>
+                        <p className="text-xs font-semibold">Resident Tenant</p>
+                        <p className="text-[11px] opacity-80">Residential flat lessee</p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOccupantType('shopkeeper')}
+                      className={`min-h-[48px] rounded-[12px] border px-3.5 py-2.5 flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+                        occupantType === 'shopkeeper'
+                          ? 'bg-[#ECFDF5] border-[#047857] text-[#065F46]'
+                          : 'bg-white border-[#CBD5E1] text-[#334155] hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <Store className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <div>
+                        <p className="text-xs font-semibold">Commercial Shopkeeper</p>
+                        <p className="text-[11px] opacity-80">Retail / shop lessee</p>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                <Input
+                  label={
+                    occupantType === 'shopkeeper'
+                      ? 'Shopkeeper / Business Name'
+                      : 'Tenant Full Name'
+                  }
+                  placeholder={
+                    occupantType === 'shopkeeper'
+                      ? 'e.g. Pune Artisan Roasters (Rohan Kulkarni)'
+                      : 'e.g. Sneha Deshpande'
+                  }
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  required
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <Input
+                    label="Portal Login Email"
+                    type="email"
+                    placeholder="name@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                  />
+                  <Input
+                    label="Contact Number"
+                    placeholder="+91 98230 00000"
+                    value={contactNumber}
+                    onChange={(e) => setContactNumber(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <Select
+                    label="Property"
+                    value={selectedPropertyId}
+                    onChange={(e) => {
+                      setSelectedPropertyId(e.target.value);
+                      setSelectedUnitId('');
+                    }}
+                    options={visibleProperties.map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                    }))}
+                  />
+                  <Select
+                    label={occupantType === 'shopkeeper' ? 'Shop / Unit' : 'Flat / Unit'}
+                    value={effectiveUnitId}
+                    onChange={(e) => setSelectedUnitId(e.target.value)}
+                    options={
+                      availableUnitsForProperty.length > 0
+                        ? availableUnitsForProperty.map((u) => ({
+                            value: u.id,
+                            label: `${u.type === 'flat' ? 'Flat' : 'Shop'} ${u.unitNumber} (${u.occupancyStatus})`,
+                          }))
+                        : [{ value: '', label: 'No units in this property' }]
+                    }
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <Input
+                    label="Monthly Rent (₹)"
+                    type="number"
+                    min={1}
+                    value={monthlyRent}
+                    onChange={(e) => setMonthlyRent(e.target.value)}
+                    required
+                  />
+                  <Input
+                    label="Security Deposit (₹)"
+                    type="number"
+                    min={0}
+                    value={securityDeposit}
+                    onChange={(e) => setSecurityDeposit(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <Input
+                    label="Lease Start Date"
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    required
+                  />
+                  <Input
+                    label="Lease End Date"
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    required
+                  />
+                </div>
+
+                {/* Rent Agreement PDF Upload */}
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-medium text-[#0F172A]">
+                    Rent Agreement PDF Document
+                  </label>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="hidden"
+                    onChange={handlePdfUpload}
+                  />
+                  <div className="rounded-[12px] border border-dashed border-[#94A3B8] bg-[#F8FAFC] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="p-2 rounded-[10px] bg-white border border-[#E2E8F0] text-[#047857] shrink-0">
+                        <FileText className="w-4 h-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        {pdfFileMeta ? (
+                          <>
+                            <p className="text-xs font-semibold text-[#065F46] truncate">
+                              {pdfFileMeta.name}
+                            </p>
+                            <p className="text-[11px] text-[#64748B] font-mono tabular-nums">
+                              {pdfFileMeta.sizeKb} KB · Attached &amp; ready
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-xs font-medium text-[#0F172A]">
+                              Upload signed Rent Agreement (.pdf)
+                            </p>
+                            <p className="text-[11px] text-[#64748B]">
+                              Optional now — can also be uploaded or replaced later.
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Upload className="w-3.5 h-3.5" />}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {pdfFileMeta ? 'Change PDF' : 'Choose PDF'}
+                    </Button>
+                  </div>
+                </div>
+
+                {formError && (
+                  <div
+                    role="alert"
+                    className="rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-xs font-medium text-[#991B1B]"
+                  >
+                    {formError}
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-[#E2E8F0] flex items-center justify-end gap-2.5">
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => setDrawerOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    leftIcon={<UserPlus className="w-4 h-4" />}
+                  >
+                    Onboard &amp; Create Portal Login
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Rent Agreement PDF Viewer Modal */}
+      <AgreementPdfModal
+        agreement={viewingAgreement}
+        propertyName={viewingPropName}
+        unitLabel={viewingUnitLabel}
+        canReplacePdf
+        onReplacePdf={(agreementId, pdf) => {
+          attachRentAgreementPdf(agreementId, pdf);
+          setViewingAgreement((prev) =>
+            prev && prev.id === agreementId
+              ? {
+                  ...prev,
+                  agreementPdfName: pdf.name,
+                  agreementPdfSizeKb: pdf.sizeKb,
+                  agreementPdfUrl: pdf.url,
+                }
+              : prev
+          );
+          onToast('success', 'Rent agreement PDF updated', `${pdf.name} attached to ${agreementId}.`);
+        }}
+        onClose={() => setViewingAgreement(null)}
+      />
+    </div>
+  );
+}

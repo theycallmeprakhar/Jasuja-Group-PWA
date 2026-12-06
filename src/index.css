@@ -1,0 +1,194 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+@layer base {
+  html {
+    font-family: "DM Sans", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    color-scheme: light;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+  }
+
+  h1, h2 {
+    text-wrap: balance;
+  }
+
+  .font-mono-num {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+}
+
+/* Luminous soft-emerald mist backdrop so frosted white glass panels refract clean green depth */
+.workspace-ambient-bg {
+  background-color: #F4F9F6;
+  background-image:
+    radial-gradient(at 0% 0%, rgba(5, 150, 105, 0.11) 0px, transparent 44%),
+    radial-gradient(at 100% 6%, rgba(16, 185, 129, 0.09) 0px, transparent 42%),
+    radial-gradient(at 14% 78%, rgba(5, 150, 105, 0.08) 0px, transparent 44%),
+    radial-gradient(at 88% 96%, rgba(16, 185, 129, 0.09) 0px, transparent 46%);
+  background-attachment: fixed;
+}
+
+/* Floating frosted-white glass sidebar surface with soft emerald specular rim */
+.frosted-glass-rail {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(247, 252, 249, 0.78) 52%,
+    rgba(241, 249, 245, 0.80) 100%
+  );
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  box-shadow: var(--shadow-glass-rail);
+}
+
+/* Custom sleek translucent scrollbar for frosted-white glass sidebar */
+.glass-rail-scroll,
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(5, 150, 105, 0.22) transparent;
+}
+.glass-rail-scroll::-webkit-scrollbar,
+.sidebar-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.glass-rail-scroll::-webkit-scrollbar-track,
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.glass-rail-scroll::-webkit-scrollbar-thumb,
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.22);
+  border-radius: 9999px;
+}
+.glass-rail-scroll:hover::-webkit-scrollbar-thumb,
+.sidebar-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(5, 150, 105, 0.36);
+}
+.glass-rail-scroll::-webkit-scrollbar-button,
+.sidebar-scroll::-webkit-scrollbar-button {
+  display: none;
+}
+
+/* Subtle scrollbar for light workspace panels & split panes */
+.subtle-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(15, 23, 42, 0.14) transparent;
+}
+.subtle-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.subtle-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.subtle-scroll::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.14);
+  border-radius: 9999px;
+}
+.subtle-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.26);
+}
+.subtle-scroll::-webkit-scrollbar-button {
+  display: none;
+}
+
+@keyframes brandReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-brand-reveal {
+  animation: brandReveal 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-brand-reveal {
+    animation: none;
+  }
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  body.jasuja-pdf-modal-open .workspace-print-hide {
+    display: none !important;
+  }
+
+  body.jasuja-pdf-modal-open .pdf-modal-overlay {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  body.jasuja-pdf-modal-open .pdf-report-container {
+    max-width: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  body.jasuja-pdf-modal-open .pdf-report-sheet {
+    padding: 0 !important;
+  }
+}
+

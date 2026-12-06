@@ -1,0 +1,594 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { BRAND } from './config/brand';
+import { CompliancePageSlug } from './config/compliancePages';
+import { ServiceModuleKey, WorkspaceScreen } from './mock/types';
+import { JasujaStoreProvider, useJasujaStore } from './state/JasujaStore';
+import { LoginView } from './ui-prototype/auth/LoginView';
+import { BuilderDashboard } from './ui-prototype/dashboards/BuilderDashboard';
+import { ManagerDashboard } from './ui-prototype/dashboards/ManagerDashboard';
+import { StaffDashboard } from './ui-prototype/dashboards/StaffDashboard';
+import { TenantDashboard } from './ui-prototype/dashboards/TenantDashboard';
+import { LandingView } from './ui-prototype/landing/LandingView';
+import { LegalComplianceView } from './ui-prototype/landing/LegalComplianceView';
+import { AppShell, BreadcrumbItem } from './ui-prototype/layout/AppShell';
+import { FloorDetailPage } from './ui-prototype/pages/FloorDetailPage';
+import { LandRegistrationPage } from './ui-prototype/pages/LandRegistrationPage';
+import { PaymentVerificationsPage } from './ui-prototype/pages/PaymentVerificationsPage';
+import { PropertiesPage } from './ui-prototype/pages/PropertiesPage';
+import { PropertyDetailPage } from './ui-prototype/pages/PropertyDetailPage';
+import { PropertyManagersPage } from './ui-prototype/pages/PropertyManagersPage';
+import { ServicesModulePage } from './ui-prototype/pages/ServicesModulePage';
+import { SubPropertyRegistrationPage } from './ui-prototype/pages/SubPropertyRegistrationPage';
+import { SupportTicketsPage } from './ui-prototype/pages/SupportTicketsPage';
+import { TenantsShopkeepersPage } from './ui-prototype/pages/TenantsShopkeepersPage';
+import { ToastMessage, ToastStack } from './ui-prototype/primitives/Toast';
+import { OfflineIndicator } from './ui-prototype/pwa/OfflineIndicator';
+
+type AppRoute = 'landing' | 'legal' | 'login' | 'workspace';
+
+const BUILDER_ONLY_SCREENS: WorkspaceScreen[] = [
+  'land-registration',
+  'flat-registration',
+  'shop-registration',
+  'property-managers',
+];
+
+const ADMIN_OR_MANAGER_SCREENS: WorkspaceScreen[] = [
+  'tenants-shopkeepers',
+  'payment-verifications',
+];
+
+const SERVICE_SCREEN_MAP: Record<ServiceModuleKey, WorkspaceScreen> = {
+  'rent-agreement': 'service-rent-agreement',
+  income: 'service-income',
+  cleaning: 'service-cleaning',
+  security: 'service-security',
+  parking: 'service-parking',
+  'property-tax': 'service-property-tax',
+  'visitor-parking': 'service-visitor-parking',
+  electricity: 'service-electricity',
+};
+
+const SCREEN_TO_SERVICE_MAP: Partial<Record<WorkspaceScreen, ServiceModuleKey>> = {
+  'service-rent-agreement': 'rent-agreement',
+  'service-income': 'income',
+  'service-cleaning': 'cleaning',
+  'service-security': 'security',
+  'service-parking': 'parking',
+  'service-property-tax': 'property-tax',
+  'service-visitor-parking': 'visitor-parking',
+  'service-electricity': 'electricity',
+};
+
+const SERVICE_LABELS: Record<ServiceModuleKey, string> = {
+  'rent-agreement': 'Rent Agreement',
+  income: 'Income',
+  cleaning: 'Cleaning',
+  security: 'Security',
+  parking: 'Parking',
+  'property-tax': 'Property Tax',
+  'visitor-parking': 'Visitor Parking',
+  electricity: 'Electricity',
+};
+
+function JasujaAppShell() {
+  const { users, properties, floors, services, getAssignedPropertyIdsForManager } = useJasujaStore();
+
+  const [route, setRoute] = useState<AppRoute>('landing');
+  const [activeLegalSlug, setActiveLegalSlug] = useState<CompliancePageSlug>('dpdp-act');
+  const [activeUserId, setActiveUserId] = useState<string>(users[0].id);
+  const [screen, setScreen] = useState<WorkspaceScreen>('dashboard');
+  const [activePropertyId, setActivePropertyId] = useState<string | null>(null);
+  const [activeFloorId, setActiveFloorId] = useState<string | null>(null);
+  const [propertyFilter, setPropertyFilter] = useState<string>('all');
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const handleOpenLegalPage = useCallback((slug: CompliancePageSlug) => {
+    setActiveLegalSlug(slug);
+    setRoute('legal');
+  }, []);
+
+  const activeUser = useMemo(
+    () => users.find((u) => u.id === activeUserId) ?? users[0],
+    [users, activeUserId]
+  );
+
+  const visiblePropertyIds = useMemo(() => {
+    if (activeUser.role === 'builder') {
+      return properties.map((p) => p.id);
+    }
+    if (activeUser.role === 'manager' && activeUser.managerId) {
+      return getAssignedPropertyIdsForManager(activeUser.managerId);
+    }
+    if (activeUser.role === 'tenant' && activeUser.tenantPropertyId) {
+      return [activeUser.tenantPropertyId];
+    }
+    if (activeUser.role === 'staff') {
+      return activeUser.staffPropertyIds ?? [];
+    }
+    return [];
+  }, [activeUser, properties, getAssignedPropertyIdsForManager]);
+
+  const visiblePropertySet = useMemo(() => new Set(visiblePropertyIds), [visiblePropertyIds]);
+
+  const scopedPendingProofsCount = useMemo(() => {
+    if (activeUser.role !== 'builder' && activeUser.role !== 'manager') return 0;
+    return services.paymentProofs.filter(
+      (p) => p.status === 'Pending Verification' && visiblePropertySet.has(p.propertyId)
+    ).length;
+  }, [activeUser.role, services.paymentProofs, visiblePropertySet]);
+
+  const scopedOpenTicketsCount = useMemo(() => {
+    if (activeUser.role === 'builder' || activeUser.role === 'manager') {
+      return services.supportTickets.filter(
+        (t) => t.status === 'Open' && visiblePropertySet.has(t.propertyId)
+      ).length;
+    }
+    if (activeUser.role === 'tenant') {
+      return services.supportTickets.filter(
+        (t) =>
+          t.status === 'Replied' &&
+          (t.raisedByUserId === activeUser.id ||
+            (activeUser.tenantUnitId && t.subPropertyId === activeUser.tenantUnitId))
+      ).length;
+    }
+    return 0;
+  }, [
+    activeUser.role,
+    activeUser.id,
+    activeUser.tenantUnitId,
+    services.supportTickets,
+    visiblePropertySet,
+  ]);
+
+  const pushToast = useCallback(
+    (title: string, detail?: string, tone: ToastMessage['tone'] = 'info') => {
+      const id = `toast-${Date.now()}-${Math.random()}`;
+      setToasts((prev) => [...prev, { id, title, detail, tone }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, 4500);
+    },
+    []
+  );
+
+  // Frontend Role & Scope Route Guard
+  useEffect(() => {
+    if (route !== 'workspace') return;
+
+    if (activeUser.role !== 'builder') {
+      // Block Builder-only screens for Manager, Tenant, and Staff
+      if (BUILDER_ONLY_SCREENS.includes(screen)) {
+        setScreen('dashboard');
+        pushToast(
+          'Access restricted',
+          'Master registration and administration pages are available to Builder — Super Admin only.',
+          'warning'
+        );
+        return;
+      }
+
+      // Block Property/Floor directory & admin/manager screens for Tenant and Staff
+      if (
+        (activeUser.role === 'tenant' || activeUser.role === 'staff') &&
+        (screen === 'properties' ||
+          screen === 'property-detail' ||
+          screen === 'floor-detail' ||
+          ADMIN_OR_MANAGER_SCREENS.includes(screen) ||
+          (activeUser.role === 'staff' && screen === 'support-tickets'))
+      ) {
+        setScreen('dashboard');
+        return;
+      }
+
+      // Block unassigned property detail / floor detail access for Managers
+      if (
+        activeUser.role === 'manager' &&
+        (screen === 'property-detail' || screen === 'floor-detail') &&
+        activePropertyId &&
+        !visiblePropertySet.has(activePropertyId)
+      ) {
+        setScreen('properties');
+        setActivePropertyId(null);
+        setActiveFloorId(null);
+        pushToast(
+          'Property outside assigned scope',
+          'You can only access properties assigned to your Property Manager account.',
+          'warning'
+        );
+      }
+
+      // Reset property filter if assigned scope changed
+      if (propertyFilter !== 'all' && !visiblePropertySet.has(propertyFilter)) {
+        setPropertyFilter(visiblePropertyIds.length === 1 ? visiblePropertyIds[0] : 'all');
+      } else if (visiblePropertyIds.length === 1 && propertyFilter === 'all') {
+        setPropertyFilter(visiblePropertyIds[0]);
+      }
+    }
+  }, [
+    route,
+    activeUser.role,
+    screen,
+    activePropertyId,
+    visiblePropertySet,
+    visiblePropertyIds,
+    propertyFilter,
+    pushToast,
+  ]);
+
+  const handleSelectUser = useCallback(
+    (userId: string) => {
+      const target = users.find((u) => u.id === userId) ?? users[0];
+      setActiveUserId(target.id);
+      setRoute('workspace');
+      setScreen('dashboard');
+      setActivePropertyId(null);
+      setActiveFloorId(null);
+      if (target.role === 'manager' && target.managerId) {
+        const assigned = getAssignedPropertyIdsForManager(target.managerId);
+        setPropertyFilter(assigned.length === 1 ? assigned[0] : 'all');
+      } else if (target.role === 'tenant' && target.tenantPropertyId) {
+        setPropertyFilter(target.tenantPropertyId);
+      } else {
+        setPropertyFilter('all');
+      }
+    },
+    [users, getAssignedPropertyIdsForManager]
+  );
+
+  const handleNavigate = useCallback(
+    (nextScreen: WorkspaceScreen) => {
+      if (activeUser.role !== 'builder' && BUILDER_ONLY_SCREENS.includes(nextScreen)) {
+        pushToast(
+          'Access restricted',
+          'Only Builder — Super Admin can access master registration and manager settings.',
+          'warning'
+        );
+        return;
+      }
+      if (
+        activeUser.role !== 'builder' &&
+        activeUser.role !== 'manager' &&
+        ADMIN_OR_MANAGER_SCREENS.includes(nextScreen)
+      ) {
+        pushToast(
+          'Access restricted',
+          'This operational module is available to Property Managers and Super Admin only.',
+          'warning'
+        );
+        return;
+      }
+      setScreen(nextScreen);
+      if (nextScreen !== 'property-detail' && nextScreen !== 'floor-detail') {
+        setActivePropertyId(null);
+        setActiveFloorId(null);
+      }
+    },
+    [activeUser.role, pushToast]
+  );
+
+  const handleOpenProperty = useCallback(
+    (propertyId: string) => {
+      if (activeUser.role === 'manager' && !visiblePropertySet.has(propertyId)) {
+        pushToast('Access restricted', 'This property is not assigned to your account.', 'warning');
+        return;
+      }
+      setActivePropertyId(propertyId);
+      setActiveFloorId(null);
+      setScreen('property-detail');
+    },
+    [activeUser.role, visiblePropertySet, pushToast]
+  );
+
+  const handleOpenFloor = useCallback(
+    (propertyId: string, floorId: string) => {
+      if (activeUser.role === 'manager' && !visiblePropertySet.has(propertyId)) {
+        pushToast('Access restricted', 'This property is not assigned to your account.', 'warning');
+        return;
+      }
+      setActivePropertyId(propertyId);
+      setActiveFloorId(floorId);
+      setScreen('floor-detail');
+    },
+    [activeUser.role, visiblePropertySet, pushToast]
+  );
+
+  const handleOpenService = useCallback((service: ServiceModuleKey, propertyId?: string) => {
+    if (propertyId) {
+      setPropertyFilter(propertyId);
+    }
+    setScreen(SERVICE_SCREEN_MAP[service]);
+  }, []);
+
+  // Build Contextual Breadcrumbs
+  const breadcrumbs = useMemo<BreadcrumbItem[]>(() => {
+    const root: BreadcrumbItem = {
+      label: BRAND.name,
+      onClick: () => handleNavigate('dashboard'),
+    };
+
+    if (screen === 'dashboard') {
+      return [root, { label: 'Dashboard' }];
+    }
+    if (screen === 'properties') {
+      return [root, { label: activeUser.role === 'builder' ? 'Properties' : 'Assigned Properties' }];
+    }
+    if (screen === 'property-detail') {
+      const prop = properties.find((p) => p.id === activePropertyId);
+      return [
+        root,
+        {
+          label: activeUser.role === 'builder' ? 'Properties' : 'Assigned Properties',
+          onClick: () => handleNavigate('properties'),
+        },
+        { label: prop ? prop.name : 'Property Detail' },
+      ];
+    }
+    if (screen === 'floor-detail') {
+      const prop = properties.find((p) => p.id === activePropertyId);
+      const fl = floors.find((f) => f.id === activeFloorId);
+      return [
+        root,
+        {
+          label: activeUser.role === 'builder' ? 'Properties' : 'Assigned Properties',
+          onClick: () => handleNavigate('properties'),
+        },
+        {
+          label: prop ? prop.name : 'Property',
+          onClick: activePropertyId ? () => handleOpenProperty(activePropertyId) : undefined,
+        },
+        { label: fl ? fl.floorName : 'Floor Detail' },
+      ];
+    }
+    if (screen === 'land-registration') {
+      return [root, { label: 'Asset Management' }, { label: 'Land Registration' }];
+    }
+    if (screen === 'flat-registration') {
+      return [root, { label: 'Asset Management' }, { label: 'Flat Registration' }];
+    }
+    if (screen === 'shop-registration') {
+      return [root, { label: 'Asset Management' }, { label: 'Shop Registration' }];
+    }
+    if (screen === 'property-managers') {
+      return [root, { label: 'People & Verifications' }, { label: 'Property Managers' }];
+    }
+    if (screen === 'tenants-shopkeepers') {
+      return [root, { label: 'People & Verifications' }, { label: 'Tenants & Shopkeepers' }];
+    }
+    if (screen === 'payment-verifications') {
+      return [root, { label: 'People & Helpdesk' }, { label: 'Payment Verifications' }];
+    }
+    if (screen === 'support-tickets') {
+      return [root, { label: 'Support Tickets' }];
+    }
+
+    const activeService = SCREEN_TO_SERVICE_MAP[screen];
+    if (activeService) {
+      return [root, { label: 'Services' }, { label: SERVICE_LABELS[activeService] }];
+    }
+
+    return [root];
+  }, [
+    screen,
+    activeUser.role,
+    properties,
+    floors,
+    activePropertyId,
+    activeFloorId,
+    handleNavigate,
+    handleOpenProperty,
+  ]);
+
+  const activeServiceKey = SCREEN_TO_SERVICE_MAP[screen];
+
+  return (
+    <>
+      {route === 'landing' && (
+        <LandingView
+          onGoLogin={() => setRoute('login')}
+          onQuickEnterBuilder={() => handleSelectUser(users[0].id)}
+          onOpenLegalPage={handleOpenLegalPage}
+        />
+      )}
+
+      {route === 'legal' && (
+        <LegalComplianceView
+          activeSlug={activeLegalSlug}
+          onSelectSlug={setActiveLegalSlug}
+          onBackLanding={() => {
+            setRoute('landing');
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }}
+          onGoLogin={() => setRoute('login')}
+        />
+      )}
+
+      {route === 'login' && (
+        <LoginView
+          onSelectUser={handleSelectUser}
+          onBackLanding={() => setRoute('landing')}
+        />
+      )}
+
+      {route === 'workspace' && (
+        <AppShell
+          activeUser={activeUser}
+          availableUsers={users}
+          activeScreen={screen}
+          breadcrumbs={breadcrumbs}
+          pendingProofsCount={scopedPendingProofsCount}
+          openTicketsCount={scopedOpenTicketsCount}
+          onNavigate={handleNavigate}
+          onOpenProperty={handleOpenProperty}
+          onSwitchUser={handleSelectUser}
+          onSignOut={() => {
+            setRoute('login');
+            setScreen('dashboard');
+            setActivePropertyId(null);
+            setActiveFloorId(null);
+          }}
+        >
+          {screen === 'dashboard' && activeUser.role === 'builder' && (
+            <BuilderDashboard
+              onNavigate={handleNavigate}
+              onOpenProperty={handleOpenProperty}
+              onOpenService={handleOpenService}
+            />
+          )}
+
+          {screen === 'dashboard' && activeUser.role === 'manager' && (
+            <ManagerDashboard
+              managerName={activeUser.displayName}
+              assignedPropertyIds={visiblePropertyIds}
+              selectedPropertyFilter={propertyFilter}
+              onChangePropertyFilter={setPropertyFilter}
+              onOpenProperty={handleOpenProperty}
+              onOpenService={handleOpenService}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {screen === 'dashboard' && activeUser.role === 'tenant' && (
+            <TenantDashboard
+              tenantUser={activeUser}
+              onNavigate={handleNavigate}
+              onToast={pushToast}
+            />
+          )}
+
+          {screen === 'dashboard' && activeUser.role === 'staff' && (
+            <StaffDashboard
+              staffUser={activeUser}
+              onOpenService={handleOpenService}
+              onToast={pushToast}
+            />
+          )}
+
+          {screen === 'properties' && (
+            <PropertiesPage
+              role={activeUser.role}
+              visiblePropertyIds={visiblePropertyIds}
+              onOpenProperty={handleOpenProperty}
+              onToast={pushToast}
+            />
+          )}
+
+          {screen === 'property-detail' && activePropertyId && (
+            <PropertyDetailPage
+              role={activeUser.role}
+              propertyId={activePropertyId}
+              onBack={() => handleNavigate('properties')}
+              onOpenFloor={handleOpenFloor}
+              onOpenService={handleOpenService}
+              onToast={pushToast}
+            />
+          )}
+
+          {screen === 'floor-detail' && activePropertyId && activeFloorId && (
+            <FloorDetailPage
+              role={activeUser.role}
+              propertyId={activePropertyId}
+              floorId={activeFloorId}
+              onBackToProperty={handleOpenProperty}
+              onToast={pushToast}
+            />
+          )}
+
+          {screen === 'land-registration' && activeUser.role === 'builder' && (
+            <LandRegistrationPage
+              onOpenProperty={handleOpenProperty}
+              onToast={pushToast}
+            />
+          )}
+
+          {screen === 'flat-registration' && activeUser.role === 'builder' && (
+            <SubPropertyRegistrationPage
+              unitType="flat"
+              onOpenProperty={handleOpenProperty}
+              onOpenFloor={handleOpenFloor}
+              onToast={pushToast}
+            />
+          )}
+
+          {screen === 'shop-registration' && activeUser.role === 'builder' && (
+            <SubPropertyRegistrationPage
+              unitType="shop"
+              onOpenProperty={handleOpenProperty}
+              onOpenFloor={handleOpenFloor}
+              onToast={pushToast}
+            />
+          )}
+
+          {screen === 'property-managers' && activeUser.role === 'builder' && (
+            <PropertyManagersPage
+              onOpenProperty={handleOpenProperty}
+              onToast={pushToast}
+            />
+          )}
+
+          {screen === 'tenants-shopkeepers' &&
+            (activeUser.role === 'builder' || activeUser.role === 'manager') && (
+              <TenantsShopkeepersPage
+                activeUser={activeUser}
+                visiblePropertyIds={visiblePropertyIds}
+                onSwitchUser={handleSelectUser}
+                onToast={(tone, title, detail) => pushToast(title, detail, tone)}
+              />
+            )}
+
+          {screen === 'payment-verifications' &&
+            (activeUser.role === 'builder' || activeUser.role === 'manager') && (
+              <PaymentVerificationsPage
+                activeUser={activeUser}
+                visiblePropertyIds={visiblePropertyIds}
+                onToast={(tone, title, detail) => pushToast(title, detail, tone)}
+              />
+            )}
+
+          {screen === 'support-tickets' &&
+            (activeUser.role === 'builder' ||
+              activeUser.role === 'manager' ||
+              activeUser.role === 'tenant') && (
+              <SupportTicketsPage
+                activeUser={activeUser}
+                visiblePropertyIds={visiblePropertyIds}
+                onNotify={(title, detail) => pushToast(title, detail, 'success')}
+              />
+            )}
+
+          {activeServiceKey && (
+            <ServicesModulePage
+              service={activeServiceKey}
+              role={activeUser.role}
+              activeUser={activeUser}
+              visiblePropertyIds={visiblePropertyIds}
+              selectedPropertyFilter={propertyFilter}
+              onChangePropertyFilter={setPropertyFilter}
+              onToast={pushToast}
+            />
+          )}
+        </AppShell>
+      )}
+
+      <OfflineIndicator />
+
+      <ToastStack
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}
+      />
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <JasujaStoreProvider>
+      <JasujaAppShell />
+    </JasujaStoreProvider>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Sigma Builders",
+  "description": "Property and rental operations prototype for residential buildings in Pune with interactive 3D architectural views.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
