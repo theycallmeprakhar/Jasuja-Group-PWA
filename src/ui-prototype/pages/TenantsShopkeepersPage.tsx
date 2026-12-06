@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { OccupantType, RentAgreementRecord, UserRecord } from '../../mock/types';
+import { createOccupancy, getPortfolio } from '../../services/backendApi';
 import { useJasujaStore } from '../../state/JasujaStore';
 import { readFileAsDataUrl } from '../../utils/documentHelpers';
 import { AgreementPdfModal } from '../primitives/AgreementPdfModal';
@@ -38,7 +39,7 @@ export function TenantsShopkeepersPage({
     subProperties,
     occupants,
     services,
-    onboardOccupant,
+    hydratePortfolio,
     attachRentAgreementPdf,
   } = useJasujaStore();
 
@@ -164,7 +165,7 @@ export function TenantsShopkeepersPage({
     }
   };
 
-  const handleOnboardSubmit = (e: React.FormEvent) => {
+  const handleOnboardSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
     if (!selectedPropertyId || !visiblePropertyIds.includes(selectedPropertyId)) {
@@ -176,33 +177,24 @@ export function TenantsShopkeepersPage({
       return;
     }
 
-    const res = onboardOccupant({
-      occupantType,
-      displayName,
-      email,
-      contactNumber,
-      propertyId: selectedPropertyId,
-      subPropertyId: effectiveUnitId,
-      monthlyRent: Number(monthlyRent),
-      securityDeposit: Number(securityDeposit),
-      startDate,
-      endDate,
-      agreementPdfName: pdfFileMeta?.name,
-      agreementPdfSizeKb: pdfFileMeta?.sizeKb,
-      agreementPdfUrl: pdfFileMeta?.url,
-    });
-
-    if (!res.ok) {
-      setFormError(res.error);
-      return;
+    try {
+      await createOccupancy({
+        occupantType, displayName, email, contactNumber,
+        propertyId: selectedPropertyId, unitId: effectiveUnitId,
+        monthlyRentPaise: Math.round(Number(monthlyRent) * 100),
+        securityDepositPaise: Math.round(Number(securityDeposit) * 100),
+        startsAt: startDate, endsAt: endDate,
+      });
+      hydratePortfolio(await getPortfolio());
+      onToast(
+        'success',
+        `${occupantType === 'shopkeeper' ? 'Shopkeeper' : 'Tenant'} onboarded`,
+        `${displayName} is linked to the unit. Portal access activates when they register with ${email}.`
+      );
+      setDrawerOpen(false);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Unable to onboard occupant');
     }
-
-    onToast(
-      'success',
-      `${occupantType === 'shopkeeper' ? 'Shopkeeper' : 'Tenant'} onboarded`,
-      `${res.data.displayName} is now linked to the unit with an active portal account and rent agreement.`
-    );
-    setDrawerOpen(false);
   };
 
   const viewingPropName = viewingAgreement
@@ -748,3 +740,4 @@ export function TenantsShopkeepersPage({
     </div>
   );
 }
+
