@@ -19,7 +19,8 @@ export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL,
   emailAndPassword: {
     enabled: true,
-    requireEmailVerification: true,
+    // Enable mandatory verification when a transactional email provider is configured.
+    requireEmailVerification: false,
   },
   socialProviders: googleConfigured
     ? {
