@@ -2,9 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fromNodeHeaders } from 'better-auth/node';
 import { count, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { auth } from '../src/server/auth';
-import { db } from '../src/server/db';
-import { memberships, organizations, users } from '../src/server/db/schema';
+import { auth } from '../src/server/auth.js';
+import { db } from '../src/server/db/index.js';
+import { memberships, organizations, users } from '../src/server/db/schema.js';
 
 const inputSchema = z.object({
   organizationName: z.string().trim().min(2).max(120).default('Jasuja Group'),
