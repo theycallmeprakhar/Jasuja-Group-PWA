@@ -41,7 +41,11 @@ export function LoginView({ onAuthenticated, onBackLanding }: LoginViewProps) {
     try {
       if (mode === 'sign-up') {
         const result = await authClient.signUp.email({ name: name.trim(), email: email.trim(), password });
-        if (result.error) throw new Error(result.error.message || 'Unable to create account');
+        if (result.error) {
+          // A previous bootstrap attempt may have created the auth user before organization setup.
+          const existing = await authClient.signIn.email({ email: email.trim(), password });
+          if (existing.error) throw new Error(result.error.message || 'Unable to create account');
+        }
         await finishAuthentication({ name: name.trim(), email: email.trim() }, true);
       } else {
         const result = await authClient.signIn.email({ email: email.trim(), password });
