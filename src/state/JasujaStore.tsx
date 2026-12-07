@@ -231,7 +231,7 @@ interface JasujaStoreContextValue {
     input: Omit<ServiceRequestRecord, 'id' | 'createdAt' | 'status'>
   ) => ActionResult<ServiceRequestRecord>;
   updateServiceRequestStatus: (id: string, status: ServiceRequestRecord['status']) => void;
-  submitPaymentProof: (input: PaymentProofSubmitInput) => ActionResult<PaymentProofRecord>;
+  submitPaymentProof: (input: PaymentProofSubmitInput) => Promise<ActionResult<PaymentProofRecord>>;
   reviewPaymentProof: (
     proofId: string,
     decision: 'Approved' | 'Rejected',
@@ -1595,7 +1595,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
 
   // Manual Payment Proof Upload (Tenant / Shopkeeper — No Payment Gateway)
   const submitPaymentProof = useCallback(
-    (input: PaymentProofSubmitInput): ActionResult<PaymentProofRecord> => {
+    async (input: PaymentProofSubmitInput): Promise<ActionResult<PaymentProofRecord>> => {
       if (!input.transactionId.trim()) {
         return { ok: false, error: 'Transaction ID / UTR reference is required.' };
       }
@@ -1620,6 +1620,20 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         submittedAt: nowStamp,
       };
 
+      try {
+        await submitPayment({
+          propertyId: input.propertyId,
+          unitId: input.subPropertyId,
+          billType: input.billType,
+          amountPaise: Math.round(input.amount * 100),
+          paymentMode: input.paymentMode,
+          transactionId: record.transactionId,
+          proofDocumentId: input.proofDocumentId ?? null,
+        });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : 'Unable to save payment receipt' };
+      }
+
       setServices((prev) => ({
         ...prev,
         paymentProofs: [record, ...prev.paymentProofs],
@@ -1636,16 +1650,6 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
               )
             : prev.propertyTaxRecords,
       }));
-
-      void submitPayment({
-        propertyId: input.propertyId,
-        unitId: input.subPropertyId,
-        billType: input.billType,
-        amountPaise: Math.round(input.amount * 100),
-        paymentMode: input.paymentMode,
-        transactionId: record.transactionId,
-        proofDocumentId: input.proofDocumentId ?? null,
-      }).catch((error) => console.error('payment_persist_error', error));
 
       return { ok: true, data: record };
     },
