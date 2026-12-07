@@ -822,6 +822,30 @@ async function route(request: IncomingMessage, response: ServerResponse) {
   if (method === 'POST' && resource === 'payments' && !id) {
     const input = paymentInput.parse(await readJson(request));
     await requirePropertyAccess(actor, input.propertyId);
+    const [existing] = await db.select().from(paymentSubmissions).where(and(
+      eq(paymentSubmissions.organizationId, actor.organizationId),
+      eq(paymentSubmissions.transactionId, input.transactionId),
+    )).limit(1);
+    if (existing) {
+      if (existing.submittedByUserId !== actor.userId) {
+        return send(response, 409, { error: 'This transaction reference is already in use' });
+      }
+      const [updated] = await db.update(paymentSubmissions).set({
+        propertyId: input.propertyId,
+        unitId: input.unitId ?? null,
+        billType: input.billType,
+        amountPaise: input.amountPaise,
+        paymentMode: input.paymentMode,
+        proofDocumentId: input.proofDocumentId ?? existing.proofDocumentId,
+        status: 'pending',
+        rejectionReason: null,
+        reviewedByUserId: null,
+        reviewedAt: null,
+        updatedAt: new Date(),
+      }).where(eq(paymentSubmissions.id, existing.id)).returning();
+      await writeAudit({ actor, action: 'payment.resubmit', entityType: 'payment_submission', entityId: updated.id, requestId, ipAddress, after: updated });
+      return send(response, 200, updated);
+    }
     const [created] = await db.insert(paymentSubmissions).values({
       ...input,
       organizationId: actor.organizationId,
