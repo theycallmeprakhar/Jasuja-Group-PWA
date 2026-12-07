@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Bell,
   Car,
   FileDown,
   FileSignature,
@@ -47,6 +48,7 @@ export function TenantDashboard({ tenantUser, onNavigate, onToast }: TenantDashb
     floors,
     subProperties,
     parkingSlots,
+    notifications,
     services,
     getAssignedManagerForProperty,
     addServiceRequest,
@@ -190,6 +192,47 @@ export function TenantDashboard({ tenantUser, onNavigate, onToast }: TenantDashb
     [unitPayments]
   );
 
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  const currentMonthLabel = new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  }).format(new Date());
+
+  const currentMonthRentReminder = useMemo(
+    () =>
+      notifications.find(
+        (n) =>
+          n.template === 'rent_due_reminder' &&
+          (!n.payload.monthKey || n.payload.monthKey === currentMonthKey)
+      ) ?? null,
+    [notifications, currentMonthKey]
+  );
+
+  const currentMonthRentProof = useMemo(
+    () =>
+      myPaymentProofs.find(
+        (p) =>
+          p.billType === 'rent' &&
+          p.submittedAt.slice(0, 7) === currentMonthKey &&
+          p.status !== 'Rejected'
+      ) ?? null,
+    [myPaymentProofs, currentMonthKey]
+  );
+
+  const monthlyRentAmount =
+    agreement?.monthlyRent ??
+    Math.round(Number(currentMonthRentReminder?.payload.amountPaise ?? 0) / 100);
+
+  const currentMonthRentStatus: 'Paid' | 'Pending Verification' | 'Due' | null =
+    monthlyRentAmount <= 0
+      ? null
+      : currentMonthRentProof?.status === 'Approved'
+        ? 'Paid'
+        : currentMonthRentProof?.status === 'Pending Verification'
+          ? 'Pending Verification'
+          : 'Due';
+
   const handleSubmitRequest = (e: React.FormEvent) => {
     e.preventDefault();
     if (!property || !unit) return;
@@ -265,6 +308,51 @@ export function TenantDashboard({ tenantUser, onNavigate, onToast }: TenantDashb
           </Button>
         </div>
       </div>
+
+      {/* Automated Monthly Rent Reminder Banner */}
+      {currentMonthRentStatus === 'Due' && monthlyRentAmount > 0 && property && (
+        <Card padding="sm" className="border-[#FDE68A] bg-[#FFFBEB]/80">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="p-2 rounded-[10px] bg-white border border-[#FDE68A] text-[#B45309] shrink-0">
+                <Bell className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div>
+                <p className="text-sm font-semibold text-[#0F172A]">
+                  Monthly Rent Reminder · {currentMonthRentReminder?.payload.monthLabel ?? currentMonthLabel}
+                </p>
+                <p className="text-xs text-[#475569] mt-0.5">
+                  Monthly rent of{' '}
+                  <span className="font-mono-num font-semibold text-[#0F172A]">
+                    {formatINR(monthlyRentAmount)}
+                  </span>{' '}
+                  for {unitLabel} ({property.name})
+                  {currentMonthRentReminder?.payload.dueDate
+                    ? ` is due by ${currentMonthRentReminder.payload.dueDate}.`
+                    : ' is due this month.'}
+                </p>
+              </div>
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Receipt className="w-3.5 h-3.5" />}
+              onClick={() =>
+                setPaymentTarget({
+                  propertyId: property.id,
+                  subPropertyId: unit?.id ?? null,
+                  billType: 'rent',
+                  linkedRecordId: agreement?.id ?? `RENT-${currentMonthKey}`,
+                  billLabel: `Monthly Rent · ${currentMonthLabel} · ${unitLabel}`,
+                  amount: monthlyRentAmount,
+                })
+              }
+            >
+              Pay Monthly Rent
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {/* 4 Tenant / Shopkeeper KPI Bento Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -369,17 +457,83 @@ export function TenantDashboard({ tenantUser, onNavigate, onToast }: TenantDashb
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                Pay Electricity Bills &amp; Property Tax
+                Pay Monthly Rent, Electricity &amp; Property Tax
               </h2>
               <p className="text-xs text-[#64748B] mt-0.5">
-                Bills are added strictly by your Property Manager. Pay via UPI/NEFT/Bank and upload
-                your receipt image + UTR reference for verification.
+                Pay your monthly rent or manager-issued bills via UPI/NEFT/Bank and upload your
+                receipt image + UTR reference for verification.
               </p>
             </div>
             <Receipt className="w-4 h-4 text-[#047857] shrink-0" aria-hidden="true" />
           </div>
 
           <div className="divide-y divide-[#E2E8F0] border-t border-[#E2E8F0]">
+            {/* Monthly Rent Row */}
+            {currentMonthRentStatus && monthlyRentAmount > 0 && property && (
+              <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span className="p-2 rounded-[9px] bg-[#ECFDF5] text-[#047857] shrink-0 mt-0.5">
+                    <FileSignature className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-[#0F172A]">
+                        Monthly Rent · {currentMonthLabel}
+                      </p>
+                      <Badge
+                        label={currentMonthRentStatus}
+                        tone={
+                          currentMonthRentStatus === 'Paid'
+                            ? 'success'
+                            : currentMonthRentStatus === 'Pending Verification'
+                              ? 'info'
+                              : 'warning'
+                        }
+                        icon={currentMonthRentStatus === 'Paid' ? 'verified' : 'pending'}
+                      />
+                    </div>
+                    <p className="text-xs text-[#64748B] font-mono tabular-nums mt-0.5">
+                      {unitLabel} ·{' '}
+                      <span className="font-semibold text-[#0F172A]">
+                        {formatINR(monthlyRentAmount)}
+                      </span>
+                      {currentMonthRentReminder?.payload.dueDate
+                        ? ` · Due ${currentMonthRentReminder.payload.dueDate}`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="shrink-0">
+                  {currentMonthRentStatus === 'Due' ? (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<Receipt className="w-3.5 h-3.5" />}
+                      onClick={() =>
+                        setPaymentTarget({
+                          propertyId: property.id,
+                          subPropertyId: unit?.id ?? null,
+                          billType: 'rent',
+                          linkedRecordId: agreement?.id ?? `RENT-${currentMonthKey}`,
+                          billLabel: `Monthly Rent · ${currentMonthLabel} · ${unitLabel}`,
+                          amount: monthlyRentAmount,
+                        })
+                      }
+                    >
+                      Pay &amp; Upload Proof
+                    </Button>
+                  ) : currentMonthRentStatus === 'Pending Verification' ? (
+                    <span className="text-xs font-medium text-[#0F766E]">
+                      Awaiting Manager Verification
+                    </span>
+                  ) : (
+                    <span className="text-xs font-medium text-[#047857]">Paid</span>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Electricity Bills (Manager-added only) */}
             {unitElectricity
               .slice()

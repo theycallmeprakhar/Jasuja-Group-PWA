@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   Car,
   FileSignature,
   FileText,
@@ -16,7 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
-import { formatDateIST, formatINR } from '../../i18n';
+import { formatDateIST, formatINR, formatShortId } from '../../i18n';
 import {
   IncomeCategory,
   RentAgreementRecord,
@@ -24,7 +25,7 @@ import {
   ServiceModuleKey,
   UserRecord,
 } from '../../mock/types';
-import { createServiceRecord, getPortfolio, updateServiceRecord } from '../../services/backendApi';
+import { createServiceRecord, getPortfolio, runRentReminders, updateServiceRecord } from '../../services/backendApi';
 import { useJasujaStore } from '../../state/JasujaStore';
 import { readFileAsDataUrl } from '../../utils/documentHelpers';
 import { AgreementPdfModal } from '../primitives/AgreementPdfModal';
@@ -103,6 +104,7 @@ export function ServicesModulePage({
     properties,
     subProperties,
     parkingSlots,
+    notifications,
     services,
     hydratePortfolio,
     addRentAgreement,
@@ -138,6 +140,7 @@ export function ServicesModulePage({
   const [electricityScopeFilter, setElectricityScopeFilter] = useState<'all' | 'Property' | 'Unit'>('all');
   const [search, setSearch] = useState('');
   const [addOpen, setAddOpen] = useState(false);
+  const [sendingReminders, setSendingReminders] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [viewingAgreement, setViewingAgreement] = useState<RentAgreementRecord | null>(null);
   const [paymentTarget, setPaymentTarget] = useState<PaymentProofTarget | null>(null);
@@ -262,6 +265,29 @@ export function ServicesModulePage({
       });
     } catch {
       setFormError('Failed to read selected PDF file.');
+    }
+  };
+
+  const handleSendRentReminders = async () => {
+    setSendingReminders(true);
+    try {
+      const result = await runRentReminders();
+      hydratePortfolio(await getPortfolio());
+      onToast(
+        'Monthly rent reminders checked',
+        result.createdCount > 0
+          ? `Sent automated rent payment reminder to ${result.createdCount} unpaid tenant${result.createdCount === 1 ? '' : 's'}.`
+          : 'All active tenants/shopkeepers have already been reminded or paid for this month.',
+        'success'
+      );
+    } catch (error) {
+      onToast(
+        'Unable to send reminders',
+        error instanceof Error ? error.message : 'Please try again',
+        'error'
+      );
+    } finally {
+      setSendingReminders(false);
     }
   };
 
@@ -591,9 +617,21 @@ export function ServicesModulePage({
         </div>
 
         {canAddInThisModule && (
-          <Button variant="primary" leftIcon={<Plus className="w-4 h-4" />} onClick={openAddPanel}>
-            {service === 'parking' ? 'Add Parking Bay' : `Add ${meta.title} Record`}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {service === 'rent-agreement' && (
+              <Button
+                variant="secondary"
+                leftIcon={<Bell className="w-4 h-4 text-[#B45309]" />}
+                disabled={sendingReminders}
+                onClick={handleSendRentReminders}
+              >
+                {sendingReminders ? 'Sending Reminders…' : 'Send Rent Reminders'}
+              </Button>
+            )}
+            <Button variant="primary" leftIcon={<Plus className="w-4 h-4" />} onClick={openAddPanel}>
+              {service === 'parking' ? 'Add Parking Bay' : `Add ${meta.title} Record`}
+            </Button>
+          </div>
         )}
       </div>
 
@@ -1116,7 +1154,23 @@ export function ServicesModulePage({
       {/* 11.1 RENT AGREEMENT                                                   */}
       {/* ===================================================================== */}
       {service === 'rent-agreement' && (
-        <Card padding="none" className="overflow-hidden">
+        <div className="space-y-4">
+          {canManageServices && (
+            <Card padding="sm" className="border-[#FDE68A] bg-[#FFFBEB]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <Bell className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <p className="text-xs font-semibold text-[#0F172A]">
+                    Automated Monthly Rent Reminders
+                  </p>
+                  <p className="text-xs text-[#475569] mt-0.5">
+                    {notifications.filter((n) => n.template === 'rent_due_reminder').length} reminder(s) active for unpaid monthly rent across {filteredRentAgreements.length} lease(s). Tenants &amp; shopkeepers see a payment reminder banner until their rent receipt is verified.
+                  </p>
+                </div>
+              </div>
+            </Card>
+          )}
+          <Card padding="none" className="overflow-hidden">
           {filteredRentAgreements.length === 0 ? (
             <EmptyServiceState label="No rent agreement records found for this selection." />
           ) : (
@@ -1139,7 +1193,7 @@ export function ServicesModulePage({
                   {filteredRentAgreements.map((r) => (
                     <tr key={r.id} className="hover:bg-[#F8FAFC]">
                       <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
-                        {r.id}
+                        {formatShortId('AGR', r.id)}
                       </td>
                       <td className="py-3 px-4 font-medium text-[#0F172A]">
                         {propertyName(r.propertyId)}
@@ -1186,7 +1240,8 @@ export function ServicesModulePage({
               </table>
             </div>
           )}
-        </Card>
+          </Card>
+        </div>
       )}
 
       {/* ===================================================================== */}
@@ -1362,7 +1417,7 @@ export function ServicesModulePage({
                   {filteredCleaning.map((r) => (
                     <tr key={r.id} className="hover:bg-[#F8FAFC]">
                       <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
-                        {r.id}
+                        {formatShortId('AGR', r.id)}
                       </td>
                       <td className="py-3 px-4 font-medium text-[#0F172A]">
                         {propertyName(r.propertyId)}
@@ -1420,7 +1475,7 @@ export function ServicesModulePage({
                   {filteredSecurity.map((r) => (
                     <tr key={r.id} className="hover:bg-[#F8FAFC]">
                       <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
-                        {r.id}
+                        {formatShortId('AGR', r.id)}
                       </td>
                       <td className="py-3 px-4 font-medium text-[#0F172A]">
                         {propertyName(r.propertyId)}

@@ -15,6 +15,24 @@ export type PendingUserRecord = {
   createdAt: string;
 };
 
+export type NotificationRecord = {
+  id: string;
+  recipientUserId: string;
+  template: string;
+  status: string;
+  payload: {
+    occupancyId?: string;
+    propertyId?: string;
+    unitId?: string;
+    monthKey?: string;
+    monthLabel?: string;
+    amountPaise?: number;
+    dueDate?: string;
+    occupantName?: string;
+  };
+  scheduledAt: string;
+};
+
 export type PortfolioResponse = {
   actor: BackendActor;
   properties: Array<{
@@ -42,6 +60,7 @@ export type PortfolioResponse = {
   ticketMessages: Array<Record<string, unknown>>;
   members: Array<Record<string, unknown>>;
   pendingUsers?: PendingUserRecord[];
+  notifications?: NotificationRecord[];
   assignments: Array<Record<string, unknown>>;
   occupancies: Array<Record<string, unknown>>;
   leases: Array<Record<string, unknown>>;
@@ -175,6 +194,7 @@ export const setTicketStatus = (id: string, status: string) => request<Record<st
 export const saveManager = (input: { name?: string; email: string; contactNumber: string; propertyIds: string[]; password?: string }) => request<Record<string, unknown>>('/api/v1/managers', { method: 'POST', body: JSON.stringify(input) });
 export const createOccupancy = (input: { propertyId: string; unitId: string; occupantType: 'tenant' | 'shopkeeper'; displayName: string; email: string; contactNumber: string; monthlyRentPaise: number; securityDepositPaise: number; startsAt: string; endsAt: string }) => request<Record<string, unknown>>('/api/v1/occupancies', { method: 'POST', body: JSON.stringify(input) });
 export const updateOccupancy = (id: string, input: { propertyId: string; unitId: string; occupantType: 'tenant' | 'shopkeeper'; displayName: string; email: string; contactNumber: string; monthlyRentPaise: number; securityDepositPaise: number; startsAt: string; endsAt: string }) => request<Record<string, unknown>>(`/api/v1/occupancies/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
+export const runRentReminders = () => request<{ createdCount: number }>('/api/v1/rent-reminders/run', { method: 'POST' });
 
 export function bootstrapOrganization(input: { organizationName: string; city: string }) {
   return request<{ organizationId: string; builderUserId: string }>('/api/bootstrap', {

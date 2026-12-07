@@ -13,6 +13,7 @@ import {
   ledgerEntries,
   leases,
   memberships,
+  notificationEvents,
   occupancies,
   paymentSubmissions,
   properties,
@@ -199,11 +200,89 @@ async function pendingUsersForOrg(actor: Awaited<ReturnType<typeof authenticated
     }));
 }
 
+async function ensureMonthlyRentReminders(organizationId: string, force = false) {
+  const now = new Date();
+  const monthKey = now.toISOString().slice(0, 7);
+  const year = now.getUTCFullYear();
+  const monthIdx = now.getUTCMonth();
+  const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(now);
+  const currentDay = Number(
+    new Intl.DateTimeFormat('en-GB', { day: 'numeric', timeZone: 'Asia/Kolkata' }).format(now),
+  );
+
+  const [orgOccupancies, orgLeases, orgPayments] = await Promise.all([
+    db.select().from(occupancies).where(eq(occupancies.organizationId, organizationId)),
+    db.select().from(leases),
+    db.select().from(paymentSubmissions).where(eq(paymentSubmissions.organizationId, organizationId)),
+  ]);
+
+  let createdCount = 0;
+  for (const occupancy of orgOccupancies) {
+    if (!occupancy.userId || isSuperAdminEmail(occupancy.email)) continue;
+    const lease = orgLeases.find((item) => item.occupancyId === occupancy.id);
+    if (!lease || lease.monthlyRentPaise <= 0) continue;
+    if (lease.endsAt && new Date(lease.endsAt) < now) continue;
+
+    const alreadySubmitted = orgPayments.some(
+      (payment) =>
+        payment.billType === 'rent' &&
+        payment.unitId === occupancy.unitId &&
+        payment.status !== 'rejected' &&
+        payment.submittedAt.toISOString().slice(0, 7) === monthKey,
+    );
+    if (alreadySubmitted) continue;
+
+    const startDay = lease.startsAt ? new Date(lease.startsAt).getUTCDate() : 5;
+    const dueDay = Math.min(Math.max(startDay, 1), 28);
+    if (!force && currentDay < dueDay - 3) continue;
+
+    const dueDate = new Date(Date.UTC(year, monthIdx, dueDay)).toISOString().slice(0, 10);
+    const idempotencyKey = `rent-reminder:${occupancy.id}:${monthKey}`;
+    const inserted = await db
+      .insert(notificationEvents)
+      .values({
+        organizationId,
+        recipientUserId: occupancy.userId,
+        channel: 'in_app',
+        template: 'rent_due_reminder',
+        payload: {
+          occupancyId: occupancy.id,
+          propertyId: occupancy.propertyId,
+          unitId: occupancy.unitId,
+          monthKey,
+          monthLabel,
+          amountPaise: lease.monthlyRentPaise,
+          dueDate,
+          occupantName: occupancy.displayName,
+        },
+        status: 'pending',
+        idempotencyKey,
+        scheduledAt: now,
+        sentAt: now,
+      })
+      .onConflictDoNothing({
+        target: [notificationEvents.organizationId, notificationEvents.idempotencyKey],
+      })
+      .returning({ id: notificationEvents.id });
+
+    if (inserted.length > 0) createdCount += 1;
+  }
+
+  return createdCount;
+}
+
 async function portfolio(actor: Awaited<ReturnType<typeof authenticatedActor>>) {
-  const [propertyIds, pendingUsers] = await Promise.all([
+  await ensureMonthlyRentReminders(actor.organizationId).catch((err) => {
+    console.error('rent_reminder_check_error', err);
+  });
+  const [propertyIds, pendingUsers, orgNotifications] = await Promise.all([
     visiblePropertyIds(actor),
     pendingUsersForOrg(actor),
+    db.select().from(notificationEvents).where(eq(notificationEvents.organizationId, actor.organizationId)),
   ]);
+  const visibleNotifications = actor.role === 'tenant'
+    ? orgNotifications.filter((item) => item.recipientUserId === actor.userId)
+    : orgNotifications;
   if (propertyIds.length === 0) {
     const landRows = actor.role === 'builder'
       ? await db.select().from(landAssets).where(eq(landAssets.organizationId, actor.organizationId))
@@ -212,7 +291,7 @@ async function portfolio(actor: Awaited<ReturnType<typeof authenticatedActor>>) 
       userId: memberships.userId, role: memberships.role, contactNumber: memberships.contactNumber,
       department: memberships.department, name: users.name, email: users.email,
     }).from(memberships).innerJoin(users, eq(users.id, memberships.userId)).where(eq(memberships.organizationId, actor.organizationId));
-    return { actor, properties: [], landAssets: landRows, floors: [], units: [], services: [], payments: [], tickets: [], ticketMessages: [], members: memberRows, pendingUsers, assignments: [], occupancies: [], leases: [] };
+    return { actor, properties: [], landAssets: landRows, floors: [], units: [], services: [], payments: [], tickets: [], ticketMessages: [], members: memberRows, pendingUsers, notifications: visibleNotifications, assignments: [], occupancies: [], leases: [] };
   }
 
   const [propertyRows, landRows, floorRows, unitRows, serviceRows, paymentRows, ticketRows, memberRows, assignmentRows, occupancyRows] = await Promise.all([
@@ -244,7 +323,7 @@ async function portfolio(actor: Awaited<ReturnType<typeof authenticatedActor>>) 
   const leaseRows = filteredOccupancies.length
     ? await db.select().from(leases).where(inArray(leases.occupancyId, filteredOccupancies.map((item) => item.id)))
     : [];
-  return { actor, properties: propertyRows, landAssets: landRows, floors: floorRows, units: unitRows, services: serviceRows, payments: paymentRows, tickets: ticketRows, ticketMessages: messageRows, members: memberRows, pendingUsers, assignments: assignmentRows, occupancies: filteredOccupancies, leases: leaseRows };
+  return { actor, properties: propertyRows, landAssets: landRows, floors: floorRows, units: unitRows, services: serviceRows, payments: paymentRows, tickets: ticketRows, ticketMessages: messageRows, members: memberRows, pendingUsers, notifications: visibleNotifications, assignments: assignmentRows, occupancies: filteredOccupancies, leases: leaseRows };
 }
 
 async function route(request: IncomingMessage, response: ServerResponse) {
@@ -695,6 +774,13 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     }).where(eq(paymentSubmissions.id, id)).returning();
     await writeAudit({ actor, action: 'payment.reject', entityType: 'payment_submission', entityId: id, requestId, ipAddress, after: updated });
     return send(response, 200, updated);
+  }
+
+  if (method === 'POST' && resource === 'rent-reminders' && id === 'run') {
+    requireRole(actor, ['builder', 'manager']);
+    const createdCount = await ensureMonthlyRentReminders(actor.organizationId, true);
+    await writeAudit({ actor, action: 'rent_reminder.run', entityType: 'notification_event', entityId: actor.organizationId, requestId, ipAddress, after: { createdCount } });
+    return send(response, 200, { createdCount });
   }
 
   return send(response, 404, { error: 'Route not found' });

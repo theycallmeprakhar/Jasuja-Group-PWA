@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
 import { resolvePropertyImageSrc } from '../../config/media';
-import { formatINR } from '../../i18n';
+import { formatINR, formatShortId } from '../../i18n';
 import { ServiceModuleKey, WorkspaceScreen } from '../../mock/types';
 import { useJasujaStore } from '../../state/JasujaStore';
 import {
@@ -209,9 +209,9 @@ export function ManagerDashboard({
 
   return (
     <div className="space-y-6">
-      {/* Header + Scoped Property Selector + Export PDF */}
-      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
-        <div className="space-y-1">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
             <span className="font-semibold text-[#047857]">{BRAND.name}</span>
             <span aria-hidden="true">·</span>
@@ -222,81 +222,85 @@ export function ManagerDashboard({
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#0F172A] tracking-tight">
             Assigned Operations Analytics
           </h1>
-          <p className="text-sm text-[#475569]">
+          <p className="text-sm text-[#475569] max-w-2xl">
             Live cashflow, occupancy, parking utilization, and operational compliance scoped
             strictly to your assigned properties.
           </p>
         </div>
 
         {assignedProperties.length > 0 && (
-          <div className="flex flex-col sm:flex-row sm:items-end gap-3 shrink-0">
-            <div className="sm:min-w-[250px]">
-              <label
-                htmlFor="manager-property-selector"
-                className="block text-[11px] font-medium text-[#64748B] mb-1"
-              >
-                Active Property Scope
-              </label>
-              <select
-                id="manager-property-selector"
-                value={effectiveFilter}
-                onChange={(e) => onChangePropertyFilter(e.target.value)}
-                className="min-h-[40px] w-full rounded-[10px] bg-white px-3 py-1.5 text-sm font-medium text-[#0F172A] border border-[#CBD5E1] focus:border-[#047857] focus:outline-none"
-              >
-                {assignedProperties.length > 1 && (
-                  <option value="all">
-                    All Assigned Properties ({assignedProperties.length})
-                  </option>
-                )}
-                {assignedProperties.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.id})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {onNavigate && (
-                <>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leftIcon={<UserPlus className="w-4 h-4 text-[#059669]" />}
-                    onClick={() => onNavigate('tenants-shopkeepers')}
-                  >
-                    Add Tenant / Shopkeeper
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leftIcon={<Receipt className="w-4 h-4 text-[#B45309]" />}
-                    onClick={() => onNavigate('payment-verifications')}
-                  >
-                    Verify Payments ({scopedPendingProofs.length})
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leftIcon={<MessageSquare className="w-4 h-4 text-[#059669]" />}
-                    onClick={() => onNavigate('support-tickets')}
-                  >
-                    Tickets ({scopedOpenTickets.length})
-                  </Button>
-                </>
-              )}
-              <Button
-                variant="primary"
-                size="sm"
-                leftIcon={<FileDown className="w-4 h-4" />}
-                onClick={() => setPdfModalOpen(true)}
-              >
-                Export PDF Report
-              </Button>
-            </div>
+          <div className="shrink-0">
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<FileDown className="w-4 h-4" />}
+              onClick={() => setPdfModalOpen(true)}
+            >
+              Export PDF Report
+            </Button>
           </div>
         )}
       </div>
+
+      {/* Scope Filter & Quick Actions Bar */}
+      {assignedProperties.length > 0 && (
+        <div className="rounded-[14px] bg-white/85 border border-[#E2E8F0] p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 min-w-0">
+            <label
+              htmlFor="manager-property-selector"
+              className="text-xs font-medium text-[#64748B] whitespace-nowrap"
+            >
+              Active Property Scope
+            </label>
+            <select
+              id="manager-property-selector"
+              value={effectiveFilter}
+              onChange={(e) => onChangePropertyFilter(e.target.value)}
+              className="min-h-[40px] w-full sm:w-auto sm:min-w-[240px] rounded-[10px] bg-white px-3 py-1.5 text-sm font-medium text-[#0F172A] border border-[#CBD5E1] focus:border-[#047857] focus:outline-none"
+            >
+              {assignedProperties.length > 1 && (
+                <option value="all">
+                  All Assigned Properties ({assignedProperties.length})
+                </option>
+              )}
+              {assignedProperties.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({formatShortId('PROP', p.id)})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {onNavigate && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<UserPlus className="w-4 h-4 text-[#059669]" />}
+                onClick={() => onNavigate('tenants-shopkeepers')}
+              >
+                Add Tenant / Shopkeeper
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Receipt className="w-4 h-4 text-[#B45309]" />}
+                onClick={() => onNavigate('payment-verifications')}
+              >
+                Verify Payments ({scopedPendingProofs.length})
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<MessageSquare className="w-4 h-4 text-[#059669]" />}
+                onClick={() => onNavigate('support-tickets')}
+              >
+                Tickets ({scopedOpenTickets.length})
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
 
       {assignedProperties.length === 0 ? (
         <Card padding="lg" className="text-center space-y-3">
@@ -655,7 +659,7 @@ export function ManagerDashboard({
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-xs text-[#64748B]">
                           <span className="font-mono-num font-medium text-[#047857]">
-                            {prop.id}
+                            {formatShortId('PROP', prop.id)}
                           </span>
                           <span className="capitalize">{prop.type}</span>
                         </div>
