@@ -84,6 +84,17 @@ export function getPortfolio() {
   return request<PortfolioResponse>('/api/v1/portfolio');
 }
 
+let pendingPortfolioRefresh: Promise<PortfolioResponse> | null = null;
+
+export function refreshPortfolio(hydrate: (portfolio: PortfolioResponse) => void) {
+  pendingPortfolioRefresh ??= getPortfolio().finally(() => {
+    pendingPortfolioRefresh = null;
+  });
+  void pendingPortfolioRefresh
+    .then(hydrate)
+    .catch((error) => console.error('portfolio_refresh_failed', error));
+}
+
 export type PropertyPayload = {
   name: string; propertyType: 'residential' | 'commercial' | 'mixed-use'; address: string;
   landSizeSqFt: number; totalSizeSqFt: number;
