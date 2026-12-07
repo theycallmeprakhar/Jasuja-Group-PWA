@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ImagePlus, Receipt, ShieldCheck, Sparkles, Upload, X } from 'lucide-react';
 import { PaymentBillType, PaymentMode, UserRecord } from '../../mock/types';
 import { useJasujaStore } from '../../state/JasujaStore';
+import { uploadDocument } from '../../services/backendApi';
 import {
   buildSampleReceiptImageUrl,
   readFileAsDataUrl,
@@ -42,6 +43,8 @@ export function PaymentProofModal({
   const [notes, setNotes] = useState('');
   const [proofImageName, setProofImageName] = useState('');
   const [proofImageUrl, setProofImageUrl] = useState('');
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -53,6 +56,7 @@ export function PaymentProofModal({
     setNotes('');
     setProofImageName('');
     setProofImageUrl('');
+    setProofFile(null);
     setError(null);
   }, [target]);
 
@@ -70,6 +74,7 @@ export function PaymentProofModal({
       const url = await readFileAsDataUrl(file);
       setProofImageName(file.name);
       setProofImageUrl(url);
+      setProofFile(file);
     } catch {
       setError('Could not read the selected image file.');
     }
@@ -92,14 +97,24 @@ export function PaymentProofModal({
     });
     setProofImageName(`receipt_${target.linkedRecordId.toLowerCase()}.svg`);
     setProofImageUrl(sampleUrl);
+    setProofFile(null);
     setError(null);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const res = submitPaymentProof({
+    if (!proofFile) {
+      setError('Please upload the actual PNG, JPG, or WEBP receipt before submitting.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const uploaded = await uploadDocument(proofFile, 'payment-receipt');
+
+      const res = submitPaymentProof({
       propertyId: target.propertyId,
       subPropertyId: target.subPropertyId,
       submittedByUserId: activeUser.id,
@@ -114,19 +129,25 @@ export function PaymentProofModal({
       paymentDate,
       notes: notes.trim() || undefined,
       proofImageName: proofImageName || 'payment_receipt.png',
-      proofImageUrl,
-    });
+        proofImageUrl: uploaded.url,
+        proofDocumentId: uploaded.id,
+      });
 
-    if (!res.ok) {
-      setError(res.error);
-      return;
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+
+      onSubmitted(
+        'Payment proof uploaded for verification',
+        `${target.billLabel} (₹${Number(amount).toLocaleString('en-IN')}) sent to your Property Manager with Ref ${res.data.transactionId}.`
+      );
+      onClose();
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : 'Unable to upload receipt');
+    } finally {
+      setSubmitting(false);
     }
-
-    onSubmitted(
-      'Payment proof uploaded for verification',
-      `${target.billLabel} (₹${Number(amount).toLocaleString('en-IN')}) sent to your Property Manager with Ref ${res.data.transactionId}.`
-    );
-    onClose();
   };
 
   const billCategoryLabel =
@@ -302,8 +323,8 @@ export function PaymentProofModal({
             <Button variant="secondary" size="md" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" size="md" leftIcon={<Upload className="w-4 h-4" />}>
-              Submit for Verification
+            <Button type="submit" variant="primary" size="md" disabled={submitting} leftIcon={<Upload className="w-4 h-4" />}>
+              {submitting ? 'Uploading Receipt…' : 'Submit for Verification'}
             </Button>
           </div>
         </form>
