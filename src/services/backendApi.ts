@@ -104,7 +104,7 @@ export type PropertyPayload = {
   aboutProject?: string; amenities?: string[]; googleMapsUrl?: string;
 };
 
-function compressImageToDataUrl(file: File, maxWidth = 1200, quality = 0.82): Promise<string> {
+function compressImageToDataUrl(file: File, maxWidth = 800, quality = 0.72): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Unable to read image file'));
@@ -137,8 +137,8 @@ export async function uploadPropertyImage(file: File): Promise<string> {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     throw new Error('Please upload a JPG, PNG, or WebP image.');
   }
-  if (file.size > 4_000_000) {
-    throw new Error('Image must be 4 MB or smaller.');
+  if (file.size > 2_000_000) {
+    throw new Error('Image must be 2 MB or smaller.');
   }
 
   try {

@@ -166,12 +166,20 @@ export function PropertiesPage({
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (files.length === 0) return;
+    if (formImages.length >= 4) {
+      setFormError('Maximum 4 building images allowed. Remove an existing image to add another.');
+      return;
+    }
+    const allowedFiles = files.slice(0, 4 - formImages.length);
     setFormError(null);
     setUploadingImage(true);
     try {
-      const uploaded = await Promise.all(files.map((file) => uploadPropertyImage(file)));
-      const nextImages = [...formImages, ...uploaded].slice(0, 8);
+      const uploaded = await Promise.all(allowedFiles.map((file) => uploadPropertyImage(file)));
+      const nextImages = [...formImages, ...uploaded].slice(0, 4);
       setForm((prev) => ({ ...prev, imageKey: serializePropertyImages(nextImages) }));
+      if (files.length > allowedFiles.length) {
+        setFormError('Only the first 4 images were kept (maximum 4 images allowed).');
+      }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Unable to upload building image';
       setFormError(msg);
@@ -468,10 +476,10 @@ export function PropertiesPage({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <label className="block text-sm font-medium text-[#0F172A]">
-                      Building / Office Preview Images ({formImages.length} added · up to 8)
+                      Building / Office Preview Images ({formImages.length} / 4 max)
                     </label>
                     <p className="text-[11px] text-[#64748B] mt-0.5">
-                      Add 4+ JPG, PNG, or WebP photos (max 4 MB each). The first image is used as the cover preview.
+                      Add up to 4 JPG, PNG, or WebP photos (max 2 MB each). The first image is used as the cover preview.
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -487,7 +495,7 @@ export function PropertiesPage({
                       variant="secondary"
                       size="sm"
                       leftIcon={<Upload className="w-3.5 h-3.5" />}
-                      disabled={uploadingImage || formImages.length >= 8}
+                      disabled={uploadingImage || formImages.length >= 4}
                       onClick={() => imageInputRef.current?.click()}
                     >
                       {uploadingImage ? 'Uploading…' : formImages.length > 0 ? 'Add More Images' : 'Upload Images'}

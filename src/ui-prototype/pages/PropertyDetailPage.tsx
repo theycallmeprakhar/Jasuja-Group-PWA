@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Building2,
@@ -95,11 +95,20 @@ export function PropertyDetailPage({
   const [selectedUnit3D, setSelectedUnit3D] = useState<string | null>(null);
   const [isolatedFloorOrder, setIsolatedFloorOrder] = useState<number | null>(null);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+  const [isPreviewPaused, setIsPreviewPaused] = useState(false);
 
   const buildingImages = useMemo(
     () => parsePropertyImages(property?.imageKey),
     [property?.imageKey]
   );
+
+  useEffect(() => {
+    if (buildingImages.length <= 1 || isPreviewPaused) return;
+    const timer = window.setInterval(() => {
+      setSelectedImageIndex((prev) => (prev + 1) % buildingImages.length);
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [buildingImages.length, isPreviewPaused]);
   const activeBuildingImage =
     buildingImages[Math.min(selectedImageIndex, Math.max(0, buildingImages.length - 1))] ?? null;
 
@@ -632,7 +641,11 @@ export function PropertyDetailPage({
         {/* Right 4 Columns: Building Preview, Manager, Land Link, Parking Summary & Available Services */}
         <div className="xl:col-span-4 space-y-5">
           {/* Building / Office Preview */}
-          <Card padding="none" className="overflow-hidden">
+          <div
+            onMouseEnter={() => setIsPreviewPaused(true)}
+            onMouseLeave={() => setIsPreviewPaused(false)}
+          >
+            <Card padding="none" className="overflow-hidden">
             <PropertyImage
               src={activeBuildingImage}
               alt={property.name}
@@ -676,7 +689,8 @@ export function PropertyDetailPage({
                   : 'No photo uploaded'}
               </span>
             </div>
-          </Card>
+            </Card>
+          </div>
 
           {/* Assigned Manager & Linked Land */}
           <Card padding="md" className="space-y-4">
