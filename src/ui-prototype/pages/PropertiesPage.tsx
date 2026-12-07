@@ -3,22 +3,34 @@ import {
   Building2,
   Edit3,
   Eye,
-  Layers,
   MapPin,
   Plus,
   Search,
+  Trash2,
   Upload,
   UserCheck,
   X,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
+import { STANDARD_AMENITIES } from '../../config/amenities';
 import { formatShortId } from '../../i18n';
-import { resolvePropertyImageSrc } from '../../config/media';
+import {
+  parsePropertyImages,
+  resolvePropertyImageSrc,
+  serializePropertyImages,
+} from '../../config/media';
 import { PropertyRecord, PropertyType, Role } from '../../mock/types';
 import { PropertyFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { createProperty, refreshPortfolio, updateProperty as updatePropertyApi, uploadPropertyImage } from '../../services/backendApi';
+import {
+  createProperty,
+  deleteProperty,
+  getPortfolio,
+  updateProperty as updatePropertyApi,
+  uploadPropertyImage,
+} from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
+import { InlineFeedback } from '../primitives/InlineFeedback';
 import { Input, Select } from '../primitives/Input';
 import { PropertyImage } from '../primitives/PropertyImage';
 
@@ -72,6 +84,9 @@ export function PropertiesPage({
   const [editingProperty, setEditingProperty] = useState<PropertyRecord | null>(null);
   const [form, setForm] = useState<PropertyFormInput>(EMPTY_FORM);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: 'info' | 'success' | 'error'; message: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -121,12 +136,15 @@ export function PropertiesPage({
       linkedLandId: prop.linkedLandId,
       landSizeSqFt: prop.landSizeSqFt,
       totalSizeSqFt: prop.totalSizeSqFt,
-      numberOfFloors: prop.numberOfFloors,
+      numberOfFloors: Math.max(1, prop.numberOfFloors),
       twoWheelerParkingSpaces: prop.twoWheelerParkingSpaces,
       fourWheelerParkingSpaces: prop.fourWheelerParkingSpaces,
       assignedManagerId: assignedMgr?.id ?? null,
       style: prop.style,
       imageKey: prop.imageKey || null,
+      aboutProject: prop.aboutProject ?? '',
+      amenities: prop.amenities ?? [],
+      googleMapsUrl: prop.googleMapsUrl ?? '',
     });
     setFormError(null);
     setFormOpen(true);
@@ -142,43 +160,96 @@ export function PropertiesPage({
     }));
   };
 
+  const formImages = useMemo(() => parsePropertyImages(form.imageKey), [form.imageKey]);
+
   const handleImageFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
     setFormError(null);
     setUploadingImage(true);
     try {
-      const imageKey = await uploadPropertyImage(file);
-      setForm((prev) => ({ ...prev, imageKey }));
+      const uploaded = await Promise.all(files.map((file) => uploadPropertyImage(file)));
+      const nextImages = [...formImages, ...uploaded].slice(0, 8);
+      setForm((prev) => ({ ...prev, imageKey: serializePropertyImages(nextImages) }));
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Unable to upload building image');
+      const msg = error instanceof Error ? error.message : 'Unable to upload building image';
+      setFormError(msg);
+      setFeedback({ tone: 'error', message: msg });
     } finally {
       setUploadingImage(false);
     }
   };
 
+  const handleRemoveImage = (index: number) => {
+    const nextImages = formImages.filter((_, idx) => idx !== index);
+    setForm((prev) => ({ ...prev, imageKey: serializePropertyImages(nextImages) }));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setSaving(true);
+    setFeedback({
+      tone: 'info',
+      message: editingProperty ? `Saving changes to ${form.name}…` : `Registering ${form.name}…`,
+    });
     try {
       const payload = {
-        name: form.name, propertyType: form.type, address: form.address,
-        landSizeSqFt: Number(form.landSizeSqFt), totalSizeSqFt: Number(form.totalSizeSqFt),
+        name: form.name.trim(),
+        propertyType: form.type,
+        address: form.address.trim(),
+        landSizeSqFt: Number(form.landSizeSqFt),
+        totalSizeSqFt: Number(form.totalSizeSqFt),
         twoWheelerParkingSpaces: Number(form.twoWheelerParkingSpaces),
         fourWheelerParkingSpaces: Number(form.fourWheelerParkingSpaces),
-        style: form.style ?? 'slab' as const,
+        style: form.style ?? ('slab' as const),
         imageKey: form.imageKey ?? null,
+        linkedLandId: form.linkedLandId ?? null,
+        assignedManagerId: form.assignedManagerId ?? null,
+        aboutProject: form.aboutProject?.trim() ?? '',
+        amenities: form.amenities ?? [],
+        googleMapsUrl: form.googleMapsUrl?.trim() ?? '',
       };
       const saved = editingProperty
         ? await updatePropertyApi(editingProperty.id, payload)
         : await createProperty(payload);
-      refreshPortfolio(hydratePortfolio);
-      onToast(editingProperty ? 'Property updated' : 'Property registered', `${saved.id} · ${saved.name} saved under ${BRAND.name}.`, 'success');
+      hydratePortfolio(await getPortfolio());
+      const successMsg = editingProperty
+        ? `${saved.name} (${formatShortId('PROP', saved.id)}) updated successfully.`
+        : `${saved.name} (${formatShortId('PROP', saved.id)}) registered under ${BRAND.name}.`;
+      setFeedback({ tone: 'success', message: successMsg });
+      onToast(editingProperty ? 'Property updated' : 'Property registered', successMsg, 'success');
       setFormOpen(false);
       setEditingProperty(null);
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Unable to save property');
+      const msg = error instanceof Error ? error.message : 'Unable to save property';
+      setFormError(msg);
+      setFeedback({ tone: 'error', message: msg });
+      onToast('Save failed', msg, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteProperty = async (prop: PropertyRecord) => {
+    if (!window.confirm(`Delete "${prop.name}" and all its floors/units? This cannot be undone.`)) {
+      return;
+    }
+    setDeletingId(prop.id);
+    setFeedback({ tone: 'info', message: `Deleting ${prop.name}…` });
+    try {
+      await deleteProperty(prop.id);
+      hydratePortfolio(await getPortfolio());
+      const msg = `${prop.name} deleted.`;
+      setFeedback({ tone: 'success', message: msg });
+      onToast('Property deleted', msg, 'success');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Unable to delete property';
+      setFeedback({ tone: 'error', message: msg });
+      onToast('Delete failed', msg, 'error');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -202,6 +273,14 @@ export function PropertiesPage({
           </Button>
         )}
       </div>
+
+      {feedback && (
+        <InlineFeedback
+          tone={feedback.tone}
+          message={feedback.message}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
 
       {/* Add / Edit Property Form Panel (Builder Only) */}
       {isBuilder && formOpen && (
@@ -270,7 +349,7 @@ export function PropertiesPage({
                 />
               </div>
               <Input
-                label={`Land Size (${BRAND.areaUnit}) *`}
+                label={`Total Built Up Area (${BRAND.areaUnit}) *`}
                 type="number"
                 min={1}
                 step="any"
@@ -327,73 +406,158 @@ export function PropertiesPage({
                 ]}
               />
 
+              <div className="md:col-span-2 lg:col-span-3">
+                <Input
+                  label="Google Map Location URL (Optional)"
+                  type="url"
+                  value={form.googleMapsUrl ?? ''}
+                  onChange={(e) => setForm({ ...form, googleMapsUrl: e.target.value })}
+                  placeholder="https://maps.google.com/?q=..."
+                />
+              </div>
+
+              <div className="md:col-span-2 lg:col-span-3">
+                <label className="block text-sm font-medium text-[#0F172A] mb-1.5">
+                  About Project (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={form.aboutProject ?? ''}
+                  onChange={(e) => setForm({ ...form, aboutProject: e.target.value })}
+                  placeholder="Describe the project highlights, connectivity, construction specs, and nearby landmarks..."
+                  className="w-full rounded-[12px] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] border border-[#CBD5E1] focus:border-[#047857] focus:outline-none"
+                />
+              </div>
+
               <div className="md:col-span-2 lg:col-span-3 space-y-2">
                 <label className="block text-sm font-medium text-[#0F172A]">
-                  Building / Office Preview Image (Optional)
+                  Amenities ({(form.amenities ?? []).length} selected)
                 </label>
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={handleImageFileSelect}
-                />
-                <div className="rounded-[12px] border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <PropertyImage
-                      src={resolvePropertyImageSrc(form.imageKey)}
-                      alt={form.name || 'Building preview'}
-                      aspectClass="aspect-[16/9]"
-                      className="w-32 shrink-0 border border-[#E2E8F0]"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-[#0F172A]">
-                        {form.imageKey ? 'Custom building preview ready' : 'No building image uploaded'}
-                      </p>
-                      <p className="text-[11px] text-[#64748B] mt-0.5">
-                        Upload a JPG, PNG, or WebP photo (max 4 MB) to display on property cards and overview.
-                      </p>
-                    </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                  {STANDARD_AMENITIES.map((amenity) => {
+                    const selected = (form.amenities ?? []).includes(amenity.label);
+                    return (
+                      <label
+                        key={amenity.id}
+                        className={`rounded-[10px] border px-3 py-2 flex items-center gap-2 text-xs cursor-pointer transition-colors ${
+                          selected
+                            ? 'bg-[#ECFDF5] border-[#047857] text-[#065F46] font-medium'
+                            : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155] hover:border-[#94A3B8]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => {
+                            const current = form.amenities ?? [];
+                            const next = selected
+                              ? current.filter((a) => a !== amenity.label)
+                              : [...current, amenity.label];
+                            setForm({ ...form, amenities: next });
+                          }}
+                          className="w-3.5 h-3.5 accent-[#047857]"
+                        />
+                        <span className="truncate">{amenity.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="md:col-span-2 lg:col-span-3 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-sm font-medium text-[#0F172A]">
+                      Building / Office Preview Images ({formImages.length} added · up to 8)
+                    </label>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                      Add 4+ JPG, PNG, or WebP photos (max 4 MB each). The first image is used as the cover preview.
+                    </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      multiple
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={handleImageFileSelect}
+                    />
                     <Button
                       variant="secondary"
                       size="sm"
                       leftIcon={<Upload className="w-3.5 h-3.5" />}
-                      disabled={uploadingImage}
+                      disabled={uploadingImage || formImages.length >= 8}
                       onClick={() => imageInputRef.current?.click()}
                     >
-                      {uploadingImage ? 'Uploading…' : form.imageKey ? 'Change Image' : 'Upload Image'}
+                      {uploadingImage ? 'Uploading…' : formImages.length > 0 ? 'Add More Images' : 'Upload Images'}
                     </Button>
-                    {form.imageKey && (
+                    {formImages.length > 0 && (
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => setForm((prev) => ({ ...prev, imageKey: null }))}
                       >
-                        Remove
+                        Clear All
                       </Button>
                     )}
                   </div>
                 </div>
+
+                {formImages.length === 0 ? (
+                  <div className="rounded-[12px] border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-5 text-center">
+                    <p className="text-xs font-medium text-[#334155]">No building images uploaded yet</p>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                      Click &ldquo;Upload Images&rdquo; to select one or multiple photos at once.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-[12px] border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                    {formImages.map((src, index) => (
+                      <div
+                        key={`${index}-${src.slice(0, 32)}`}
+                        className="relative rounded-[10px] border border-[#CBD5E1] bg-white overflow-hidden"
+                      >
+                        <PropertyImage
+                          src={src}
+                          alt={`${form.name || 'Building'} preview ${index + 1}`}
+                          aspectClass="aspect-[16/10]"
+                          className="rounded-none"
+                        />
+                        {index === 0 && (
+                          <span className="absolute top-2 left-2 rounded-md bg-[#047857]/90 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            Cover
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveImage(index)}
+                          aria-label={`Remove image ${index + 1}`}
+                          className="absolute top-2 right-2 p-1 rounded-full bg-black/65 text-white hover:bg-[#B91C1C] transition-colors cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
             {formError && (
-              <div
-                className="rounded-[12px] bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 text-xs font-medium text-[#991B1B]"
-                role="alert"
-              >
-                {formError}
-              </div>
+              <InlineFeedback tone="error" message={formError} onDismiss={() => setFormError(null)} />
             )}
 
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">
-              <Button variant="secondary" onClick={() => setFormOpen(false)}>
+              <Button variant="secondary" disabled={saving || uploadingImage} onClick={() => setFormOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary">
-                {editingProperty ? 'Save Property Changes' : 'Register Property'}
+              <Button type="submit" variant="primary" disabled={saving || uploadingImage}>
+                {saving
+                  ? 'Saving…'
+                  : editingProperty
+                    ? 'Save Property Changes'
+                    : 'Register Property'}
               </Button>
             </div>
           </form>
@@ -473,6 +637,7 @@ export function PropertiesPage({
             const linkedLand = prop.linkedLandId
               ? landAssets.find((l) => l.id === prop.linkedLandId)
               : null;
+            const propImages = parsePropertyImages(prop.imageKey);
             const imageSrc = resolvePropertyImageSrc(prop.imageKey);
 
             return (
@@ -484,6 +649,11 @@ export function PropertiesPage({
                     aspectClass="aspect-[16/9]"
                     className="rounded-none border-0"
                   />
+                  {propImages.length > 1 && (
+                    <span className="absolute bottom-2.5 right-2.5 rounded-md bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white">
+                      {propImages.length} photos
+                    </span>
+                  )}
                 </div>
 
                 <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
@@ -566,14 +736,26 @@ export function PropertiesPage({
                       View Property
                     </Button>
                     {isBuilder && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        leftIcon={<Edit3 className="w-3.5 h-3.5" />}
-                        onClick={() => openEditForm(prop)}
-                      >
-                        Edit
-                      </Button>
+                      <>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+                          onClick={() => openEditForm(prop)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Delete ${prop.name}`}
+                          disabled={deletingId === prop.id}
+                          leftIcon={<Trash2 className="w-3.5 h-3.5 text-[#B91C1C]" />}
+                          onClick={() => handleDeleteProperty(prop)}
+                        >
+                          {deletingId === prop.id ? '…' : 'Delete'}
+                        </Button>
+                      </>
                     )}
                   </div>
                 </div>

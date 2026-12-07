@@ -4,6 +4,7 @@ import {
   Building2,
   Car,
   Edit3,
+  ExternalLink,
   Eye,
   FileSignature,
   Home,
@@ -20,9 +21,19 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { BRAND } from '../../config/brand';
 import { formatShortId } from '../../i18n';
-import { resolvePropertyImageSrc } from '../../config/media';
+import { parsePropertyImages } from '../../config/media';
 import { deriveBuildingScene } from '../../mock/data';
 import { FloorRecord, Role, ServiceModuleKey } from '../../mock/types';
 import { FloorFormInput, useJasujaStore } from '../../state/JasujaStore';
@@ -83,6 +94,14 @@ export function PropertyDetailPage({
   const [show3D, setShow3D] = useState(false);
   const [selectedUnit3D, setSelectedUnit3D] = useState<string | null>(null);
   const [isolatedFloorOrder, setIsolatedFloorOrder] = useState<number | null>(null);
+  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+
+  const buildingImages = useMemo(
+    () => parsePropertyImages(property?.imageKey),
+    [property?.imageKey]
+  );
+  const activeBuildingImage =
+    buildingImages[Math.min(selectedImageIndex, Math.max(0, buildingImages.length - 1))] ?? null;
 
   const [floorFormOpen, setFloorFormOpen] = useState(false);
   const [editingFloor, setEditingFloor] = useState<FloorRecord | null>(null);
@@ -231,7 +250,7 @@ export function PropertyDetailPage({
       {/* Overview Metrics Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
         <Card padding="sm">
-          <p className="text-xs text-[#64748B]">Land Size</p>
+          <p className="text-xs text-[#64748B]">Total Built Up Area</p>
           <p className="font-mono-num text-lg font-semibold text-[#0F172A] mt-1">
             {property.landSizeSqFt.toLocaleString('en-IN')}
           </p>
@@ -275,6 +294,49 @@ export function PropertyDetailPage({
           </p>
         </Card>
       </div>
+
+      {/* Dynamic Per-Floor & Tenant / Shop Breakup Chart */}
+      {propertyFloors.length > 0 && (
+        <Card padding="md" className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                Floor-Wise Tenant &amp; Shop Breakup
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Live unit distribution per floor across occupied and vacant flats and shops.
+              </p>
+            </div>
+          </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={propertyFloors.map((fl) => {
+                  const floorUnits = subProperties.filter((u) => u.floorId === fl.id);
+                  return {
+                    name: fl.floorName,
+                    'Occupied Flats': floorUnits.filter((u) => u.type === 'flat' && u.occupancyStatus === 'occupied').length,
+                    'Vacant Flats': floorUnits.filter((u) => u.type === 'flat' && u.occupancyStatus !== 'occupied').length,
+                    'Occupied Shops': floorUnits.filter((u) => u.type === 'shop' && u.occupancyStatus === 'occupied').length,
+                    'Vacant Shops': floorUnits.filter((u) => u.type === 'shop' && u.occupancyStatus !== 'occupied').length,
+                  };
+                })}
+                margin={{ top: 8, right: 12, left: -16, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#475569' }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#475569' }} />
+                <Tooltip />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar dataKey="Occupied Flats" stackId="a" fill="#047857" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="Vacant Flats" stackId="a" fill="#A7F3D0" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="Occupied Shops" stackId="b" fill="#0F766E" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="Vacant Shops" stackId="b" fill="#99F6E4" radius={[0, 0, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
 
       {/* Live 3D Property Visualization (Derived from Centralized Store) */}
       {show3D && scene3D && (
@@ -352,7 +414,7 @@ export function PropertyDetailPage({
                 required
               />
               <Input
-                label={`Floor Size (${BRAND.areaUnit}) *`}
+                label={`Per Floor Area (${BRAND.areaUnit}) *`}
                 type="number"
                 min={1}
                 step="any"
@@ -572,15 +634,46 @@ export function PropertyDetailPage({
           {/* Building / Office Preview */}
           <Card padding="none" className="overflow-hidden">
             <PropertyImage
-              src={resolvePropertyImageSrc(property.imageKey)}
+              src={activeBuildingImage}
               alt={property.name}
               aspectClass="aspect-[16/9]"
-              className="rounded-none border-0"
+              className="w-full rounded-none border-0"
             />
+            {buildingImages.length > 1 && (
+              <div className="p-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC] grid grid-cols-4 gap-2">
+                {buildingImages.map((imgSrc, idx) => {
+                  const isActive = idx === Math.min(selectedImageIndex, buildingImages.length - 1);
+                  return (
+                    <button
+                      key={`${idx}-${imgSrc.slice(0, 24)}`}
+                      type="button"
+                      onClick={() => setSelectedImageIndex(idx)}
+                      className={`relative rounded-[8px] overflow-hidden border transition-all cursor-pointer ${
+                        isActive
+                          ? 'border-[#047857] ring-2 ring-[#047857]/30'
+                          : 'border-[#E2E8F0] hover:border-[#94A3B8]'
+                      }`}
+                      aria-label={`Preview building photo ${idx + 1}`}
+                    >
+                      <PropertyImage
+                        src={imgSrc}
+                        alt={`${property.name} photo ${idx + 1}`}
+                        aspectClass="aspect-[16/10]"
+                        className="w-full rounded-none border-0"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="px-4 py-3 border-t border-[#E2E8F0] flex items-center justify-between gap-2 text-xs">
               <span className="font-medium text-[#0F172A]">Building Preview</span>
               <span className="text-[#64748B]">
-                {resolvePropertyImageSrc(property.imageKey) ? 'Uploaded photo' : 'No photo uploaded'}
+                {buildingImages.length > 1
+                  ? `${Math.min(selectedImageIndex + 1, buildingImages.length)} / ${buildingImages.length} photos`
+                  : buildingImages.length === 1
+                  ? 'Uploaded photo'
+                  : 'No photo uploaded'}
               </span>
             </div>
           </Card>
@@ -661,6 +754,58 @@ export function PropertyDetailPage({
               </div>
             </div>
           </Card>
+
+          {/* About Project, Amenities & Google Map Location */}
+          {(property.aboutProject || (property.amenities && property.amenities.length > 0) || property.googleMapsUrl) && (
+            <Card padding="md" className="space-y-4">
+              {property.aboutProject && (
+                <div>
+                  <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                    About Project
+                  </h2>
+                  <p className="text-xs text-[#475569] mt-1.5 leading-relaxed whitespace-pre-line">
+                    {property.aboutProject}
+                  </p>
+                </div>
+              )}
+
+              {property.amenities && property.amenities.length > 0 && (
+                <div className={property.aboutProject ? 'pt-3 border-t border-[#E2E8F0]' : ''}>
+                  <h3 className="font-display text-sm font-semibold text-[#0F172A]">
+                    Building Amenities ({property.amenities.length})
+                  </h3>
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {property.amenities.map((amenity) => (
+                      <span
+                        key={amenity}
+                        className="inline-flex items-center rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-0.5 text-[11px] font-medium text-[#065F46]"
+                      >
+                        {amenity}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {property.googleMapsUrl && (
+                <div className={(property.aboutProject || (property.amenities && property.amenities.length > 0)) ? 'pt-3 border-t border-[#E2E8F0]' : ''}>
+                  <h3 className="font-display text-sm font-semibold text-[#0F172A]">
+                    Location Map
+                  </h3>
+                  <a
+                    href={property.googleMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#047857] hover:underline"
+                  >
+                    <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Open in Google Maps</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  </a>
+                </div>
+              )}
+            </Card>
+          )}
 
           {/* Available Property Services (Exact 8 Modules) */}
           <Card padding="md" className="space-y-3">

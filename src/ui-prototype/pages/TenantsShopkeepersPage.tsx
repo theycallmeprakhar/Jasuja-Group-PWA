@@ -7,19 +7,21 @@ import {
   Home,
   Search,
   Store,
+  Trash2,
   Upload,
   UserPlus,
   X,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
 import { OccupantRecord, OccupantType, RentAgreementRecord, UserRecord } from '../../mock/types';
-import { createOccupancy, refreshPortfolio, updateOccupancy } from '../../services/backendApi';
+import { createOccupancy, deleteOccupancy, getPortfolio, updateOccupancy } from '../../services/backendApi';
 import { useJasujaStore } from '../../state/JasujaStore';
 import { readFileAsDataUrl } from '../../utils/documentHelpers';
 import { AgreementPdfModal } from '../primitives/AgreementPdfModal';
 import { Badge } from '../primitives/Badge';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
+import { InlineFeedback } from '../primitives/InlineFeedback';
 import { Input, Select } from '../primitives/Input';
 
 export interface TenantsShopkeepersPageProps {
@@ -76,6 +78,11 @@ export function TenantsShopkeepersPage({
     url: string;
   } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    tone: 'info' | 'success' | 'error';
+    message: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Units belonging to selectedPropertyId, prioritized by matching occupantType
@@ -232,12 +239,22 @@ export function TenantsShopkeepersPage({
         startsAt: startDate,
         endsAt: endDate,
       };
+      setFeedback({
+        tone: 'info',
+        message: editingOccupant ? `Saving changes for ${displayName}…` : `Onboarding ${displayName}…`,
+      });
       if (editingOccupant) {
         await updateOccupancy(editingOccupant.id, payload);
       } else {
         await createOccupancy(payload);
       }
-      refreshPortfolio(hydratePortfolio);
+      hydratePortfolio(await getPortfolio());
+      setFeedback({
+        tone: 'success',
+        message: editingOccupant
+          ? `Saved changes for ${displayName}.`
+          : `Added ${displayName} to unit registry.`,
+      });
       onToast(
         'success',
         editingOccupant
@@ -250,9 +267,31 @@ export function TenantsShopkeepersPage({
       setDrawerOpen(false);
       setEditingOccupant(null);
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Unable to save occupant');
+      const msg = error instanceof Error ? error.message : 'Unable to save occupant';
+      setFormError(msg);
+      setFeedback({ tone: 'error', message: `Save failed: ${msg}` });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleDeleteOccupant = async (occ: OccupantRecord) => {
+    if (!window.confirm(`Remove "${occ.displayName}" from this unit?`)) {
+      return;
+    }
+    setDeletingId(occ.id);
+    setFeedback({ tone: 'info', message: `Removing ${occ.displayName}…` });
+    try {
+      await deleteOccupancy(occ.id);
+      hydratePortfolio(await getPortfolio());
+      setFeedback({ tone: 'success', message: `Removed ${occ.displayName}.` });
+      onToast('info', 'Occupant removed', `${occ.displayName} was removed from the registry.`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Unable to remove occupant';
+      setFeedback({ tone: 'error', message: `Delete failed: ${msg}` });
+      onToast('error', 'Delete failed', msg);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -304,6 +343,14 @@ export function TenantsShopkeepersPage({
           </Button>
         </div>
       </div>
+
+      {feedback && (
+        <InlineFeedback
+          tone={feedback.tone}
+          message={feedback.message}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -557,6 +604,16 @@ export function TenantsShopkeepersPage({
                             onClick={() => openEditDrawer(occ)}
                           >
                             Edit
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            leftIcon={<Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />}
+                            onClick={() => void handleDeleteOccupant(occ)}
+                            disabled={deletingId === occ.id}
+                            className="text-[#DC2626] hover:bg-[#FEF2F2]"
+                          >
+                            {deletingId === occ.id ? 'Deleting…' : 'Delete'}
                           </Button>
                         </div>
                       </td>
@@ -819,13 +876,19 @@ export function TenantsShopkeepersPage({
                   </div>
                 </div>
 
+                {submitting && (
+                  <InlineFeedback
+                    tone="info"
+                    message={editingOccupant ? 'Saving occupant changes…' : 'Onboarding occupant…'}
+                  />
+                )}
+
                 {formError && (
-                  <div
-                    role="alert"
-                    className="rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-xs font-medium text-[#991B1B]"
-                  >
-                    {formError}
-                  </div>
+                  <InlineFeedback
+                    tone="error"
+                    message={`Save failed: ${formError}`}
+                    onDismiss={() => setFormError(null)}
+                  />
                 )}
 
                 <div className="pt-2 border-t border-[#E2E8F0] flex items-center justify-end gap-2.5">

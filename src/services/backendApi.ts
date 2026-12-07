@@ -100,6 +100,8 @@ export type PropertyPayload = {
   landSizeSqFt: number; totalSizeSqFt: number;
   twoWheelerParkingSpaces: number; fourWheelerParkingSpaces: number;
   style: 'slab' | 'podium_tower' | 'stepped'; imageKey?: string | null;
+  linkedLandId?: string | null; assignedManagerId?: string | null;
+  aboutProject?: string; amenities?: string[]; googleMapsUrl?: string;
 };
 
 function compressImageToDataUrl(file: File, maxWidth = 1200, quality = 0.82): Promise<string> {
@@ -189,12 +191,15 @@ export type ServiceRecordPayload = {
 
 export const createProperty = (input: PropertyPayload) => request<PortfolioResponse['properties'][number]>('/api/v1/properties', { method: 'POST', body: JSON.stringify(input) });
 export const updateProperty = (id: string, input: PropertyPayload) => request<PortfolioResponse['properties'][number]>(`/api/v1/properties/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
+export const deleteProperty = (id: string) => request<{ deletedId: string }>(`/api/v1/properties/${id}`, { method: 'DELETE' });
 export const createFloor = (input: FloorPayload) => request<PortfolioResponse['floors'][number]>('/api/v1/floors', { method: 'POST', body: JSON.stringify(input) });
 export const updateFloor = (id: string, input: FloorPayload) => request<PortfolioResponse['floors'][number]>(`/api/v1/floors/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
 export const createUnit = (input: UnitPayload) => request<PortfolioResponse['units'][number]>('/api/v1/units', { method: 'POST', body: JSON.stringify(input) });
 export const updateUnit = (id: string, input: UnitPayload) => request<PortfolioResponse['units'][number]>(`/api/v1/units/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
+export const deleteUnit = (id: string) => request<{ deletedId: string }>(`/api/v1/units/${id}`, { method: 'DELETE' });
 export const createLandAsset = (input: LandPayload) => request<PortfolioResponse['landAssets'][number]>('/api/v1/land-assets', { method: 'POST', body: JSON.stringify(input) });
 export const updateLandAsset = (id: string, input: LandPayload) => request<PortfolioResponse['landAssets'][number]>(`/api/v1/land-assets/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
+export const deleteLandAsset = (id: string) => request<{ deletedId: string }>(`/api/v1/land-assets/${id}`, { method: 'DELETE' });
 export const createServiceRecord = (input: ServiceRecordPayload) => request<Record<string, unknown>>('/api/v1/service-records', { method: 'POST', body: JSON.stringify(input) });
 export const updateServiceRecord = (id: string, input: ServiceRecordPayload) => request<Record<string, unknown>>(`/api/v1/service-records/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
 export const submitPayment = (input: { propertyId: string; unitId?: string | null; billType: 'electricity' | 'property-tax' | 'rent'; amountPaise: number; paymentMode: 'UPI' | 'NEFT / IMPS' | 'Bank Transfer' | 'Cheque'; transactionId: string; proofDocumentId?: string | null }) => request<Record<string, unknown>>('/api/v1/payments', { method: 'POST', body: JSON.stringify(input) });
@@ -205,6 +210,7 @@ export const setTicketStatus = (id: string, status: string) => request<Record<st
 export const saveManager = (input: { name?: string; email: string; contactNumber: string; propertyIds: string[]; password?: string }) => request<Record<string, unknown>>('/api/v1/managers', { method: 'POST', body: JSON.stringify(input) });
 export const createOccupancy = (input: { propertyId: string; unitId: string; occupantType: 'tenant' | 'shopkeeper'; displayName: string; email: string; contactNumber: string; monthlyRentPaise: number; securityDepositPaise: number; startsAt: string; endsAt: string }) => request<Record<string, unknown>>('/api/v1/occupancies', { method: 'POST', body: JSON.stringify(input) });
 export const updateOccupancy = (id: string, input: { propertyId: string; unitId: string; occupantType: 'tenant' | 'shopkeeper'; displayName: string; email: string; contactNumber: string; monthlyRentPaise: number; securityDepositPaise: number; startsAt: string; endsAt: string }) => request<Record<string, unknown>>(`/api/v1/occupancies/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
+export const deleteOccupancy = (id: string) => request<{ deletedId: string }>(`/api/v1/occupancies/${id}`, { method: 'DELETE' });
 export const runRentReminders = () => request<{ createdCount: number }>('/api/v1/rent-reminders/run', { method: 'POST' });
 
 export function bootstrapOrganization(input: { organizationName: string; city: string }) {

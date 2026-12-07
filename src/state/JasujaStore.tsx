@@ -66,6 +66,9 @@ export interface PropertyFormInput {
   assignedManagerId: string | null;
   style?: BuildingStyle;
   imageKey?: string | null;
+  aboutProject?: string;
+  amenities?: string[];
+  googleMapsUrl?: string;
 }
 
 export interface FloorFormInput {
@@ -285,22 +288,36 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
     for (const floor of portfolio.floors) {
       floorCount.set(floor.propertyId, (floorCount.get(floor.propertyId) ?? 0) + 1);
     }
-    setProperties(portfolio.properties.map((property) => ({
-      id: property.id,
-      organizationId: property.organizationId,
-      name: property.name,
-      type: property.propertyType as PropertyType,
-      address: property.address,
-      linkedLandId: null,
-      landSizeSqFt: property.landSizeSqFt,
-      totalSizeSqFt: property.totalSizeSqFt,
-      numberOfFloors: floorCount.get(property.id) ?? 0,
-      twoWheelerParkingSpaces: property.twoWheelerParkingSpaces ?? 0,
-      fourWheelerParkingSpaces: property.fourWheelerParkingSpaces ?? 0,
-      style: property.style as BuildingStyle,
-      imageKey: property.imageKey ?? '',
-      createdAt: property.createdAt,
-    })));
+    setProperties(portfolio.properties.map((property) => {
+      const linkedLand = portfolio.landAssets.find((land) => land.linkedPropertyId === property.id);
+      const profileService = portfolio.services.find(
+        (s) => s.propertyId === property.id && s.module === 'property-profile'
+      );
+      const profileData = (profileService?.data ?? {}) as {
+        aboutProject?: string;
+        amenities?: string[];
+        googleMapsUrl?: string;
+      };
+      return {
+        id: property.id,
+        organizationId: property.organizationId,
+        name: property.name,
+        type: property.propertyType as PropertyType,
+        address: property.address,
+        linkedLandId: linkedLand?.id ?? null,
+        landSizeSqFt: property.landSizeSqFt,
+        totalSizeSqFt: property.totalSizeSqFt,
+        numberOfFloors: floorCount.get(property.id) ?? 0,
+        twoWheelerParkingSpaces: property.twoWheelerParkingSpaces ?? 0,
+        fourWheelerParkingSpaces: property.fourWheelerParkingSpaces ?? 0,
+        style: property.style as BuildingStyle,
+        imageKey: property.imageKey ?? '',
+        aboutProject: typeof profileData.aboutProject === 'string' ? profileData.aboutProject : '',
+        amenities: Array.isArray(profileData.amenities) ? profileData.amenities : [],
+        googleMapsUrl: typeof profileData.googleMapsUrl === 'string' ? profileData.googleMapsUrl : '',
+        createdAt: property.createdAt,
+      };
+    }));
     setLandAssets(portfolio.landAssets.map((land) => ({
       id: land.id,
       organizationId: land.organizationId,

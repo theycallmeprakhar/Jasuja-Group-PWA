@@ -67,6 +67,9 @@ export type PropertyRecord = {
   fourWheelerParkingSpaces: number;
   style: BuildingStyle;
   imageKey: string;
+  aboutProject?: string;
+  amenities?: string[];
+  googleMapsUrl?: string;
   createdAt: string;
 };
 

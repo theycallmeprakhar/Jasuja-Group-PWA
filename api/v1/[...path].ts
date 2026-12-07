@@ -37,7 +37,12 @@ const propertyInput = z.object({
   twoWheelerParkingSpaces: z.number().int().nonnegative().default(0),
   fourWheelerParkingSpaces: z.number().int().nonnegative().default(0),
   style: z.enum(['slab', 'podium_tower', 'stepped']).default('slab'),
-  imageKey: z.string().max(1_500_000).nullable().optional(),
+  imageKey: z.string().max(4_000_000).nullable().optional(),
+  linkedLandId: z.string().uuid().nullable().optional(),
+  assignedManagerId: z.string().nullable().optional(),
+  aboutProject: z.string().max(4000).optional(),
+  amenities: z.array(z.string().max(80)).max(50).optional(),
+  googleMapsUrl: z.string().max(1000).optional(),
 });
 
 const ticketInput = z.object({
@@ -368,21 +373,82 @@ async function route(request: IncomingMessage, response: ServerResponse) {
 
   if (method === 'POST' && resource === 'properties' && !id) {
     requireRole(actor, ['builder']);
-    const input = propertyInput.parse(await readJson(request));
-    const [created] = await db.insert(properties).values({ ...input, organizationId: actor.organizationId }).returning();
+    const { linkedLandId, assignedManagerId, aboutProject, amenities, googleMapsUrl, ...propertyValues } = propertyInput.parse(await readJson(request));
+    const [created] = await db.insert(properties).values({ ...propertyValues, organizationId: actor.organizationId }).returning();
+    if (linkedLandId) {
+      await db.update(landAssets).set({ linkedPropertyId: created.id, updatedAt: new Date() }).where(and(
+        eq(landAssets.id, linkedLandId), eq(landAssets.organizationId, actor.organizationId),
+      ));
+    }
+    if (assignedManagerId) {
+      await db.insert(propertyAssignments).values({ userId: assignedManagerId, propertyId: created.id }).onConflictDoNothing();
+    }
+    if (aboutProject || (amenities && amenities.length > 0) || googleMapsUrl) {
+      await db.insert(serviceRecords).values({
+        organizationId: actor.organizationId,
+        propertyId: created.id,
+        module: 'property-profile',
+        status: 'active',
+        title: `${created.name} Profile`,
+        effectiveAt: new Date(),
+        data: { aboutProject: aboutProject ?? '', amenities: amenities ?? [], googleMapsUrl: googleMapsUrl ?? '' },
+      });
+    }
     await writeAudit({ actor, action: 'property.create', entityType: 'property', entityId: created.id, requestId, ipAddress, after: created });
     return send(response, 201, created);
   }
 
   if (method === 'PATCH' && resource === 'properties' && id) {
     requireRole(actor, ['builder']);
-    const input = propertyInput.parse(await readJson(request));
-    const [updated] = await db.update(properties).set({ ...input, updatedAt: new Date() }).where(and(
+    const { linkedLandId, assignedManagerId, aboutProject, amenities, googleMapsUrl, ...propertyValues } = propertyInput.parse(await readJson(request));
+    const [updated] = await db.update(properties).set({ ...propertyValues, updatedAt: new Date() }).where(and(
       eq(properties.id, id), eq(properties.organizationId, actor.organizationId),
     )).returning();
     if (!updated) return send(response, 404, { error: 'Property not found' });
+    if (linkedLandId !== undefined) {
+      await db.update(landAssets).set({ linkedPropertyId: null, updatedAt: new Date() }).where(and(
+        eq(landAssets.linkedPropertyId, id), eq(landAssets.organizationId, actor.organizationId),
+      ));
+      if (linkedLandId) {
+        await db.update(landAssets).set({ linkedPropertyId: id, updatedAt: new Date() }).where(and(
+          eq(landAssets.id, linkedLandId), eq(landAssets.organizationId, actor.organizationId),
+        ));
+      }
+    }
+    if (assignedManagerId !== undefined) {
+      await db.delete(propertyAssignments).where(eq(propertyAssignments.propertyId, id));
+      if (assignedManagerId) {
+        await db.insert(propertyAssignments).values({ userId: assignedManagerId, propertyId: id }).onConflictDoNothing();
+      }
+    }
+    if (aboutProject !== undefined || amenities !== undefined || googleMapsUrl !== undefined) {
+      await db.delete(serviceRecords).where(and(
+        eq(serviceRecords.propertyId, id), eq(serviceRecords.module, 'property-profile'),
+      ));
+      if (aboutProject || (amenities && amenities.length > 0) || googleMapsUrl) {
+        await db.insert(serviceRecords).values({
+          organizationId: actor.organizationId,
+          propertyId: id,
+          module: 'property-profile',
+          status: 'active',
+          title: `${updated.name} Profile`,
+          effectiveAt: new Date(),
+          data: { aboutProject: aboutProject ?? '', amenities: amenities ?? [], googleMapsUrl: googleMapsUrl ?? '' },
+        });
+      }
+    }
     await writeAudit({ actor, action: 'property.update', entityType: 'property', entityId: id, requestId, ipAddress, after: updated });
     return send(response, 200, updated);
+  }
+
+  if (method === 'DELETE' && resource === 'properties' && id) {
+    requireRole(actor, ['builder']);
+    const [deleted] = await db.delete(properties).where(and(
+      eq(properties.id, id), eq(properties.organizationId, actor.organizationId),
+    )).returning();
+    if (!deleted) return send(response, 404, { error: 'Property not found' });
+    await writeAudit({ actor, action: 'property.delete', entityType: 'property', entityId: id, requestId, ipAddress, before: deleted });
+    return send(response, 200, { deletedId: id });
   }
 
   if (method === 'POST' && resource === 'land-assets' && !id) {
@@ -402,6 +468,16 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     if (!updated) return send(response, 404, { error: 'Land asset not found' });
     await writeAudit({ actor, action: 'land.update', entityType: 'land_asset', entityId: id, requestId, ipAddress, after: updated });
     return send(response, 200, updated);
+  }
+
+  if (method === 'DELETE' && resource === 'land-assets' && id) {
+    requireRole(actor, ['builder']);
+    const [deleted] = await db.delete(landAssets).where(and(
+      eq(landAssets.id, id), eq(landAssets.organizationId, actor.organizationId),
+    )).returning();
+    if (!deleted) return send(response, 404, { error: 'Land asset not found' });
+    await writeAudit({ actor, action: 'land.delete', entityType: 'land_asset', entityId: id, requestId, ipAddress, before: deleted });
+    return send(response, 200, { deletedId: id });
   }
 
   if (method === 'POST' && resource === 'floors' && !id) {
@@ -440,6 +516,16 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     if (!updated) return send(response, 404, { error: 'Unit not found' });
     await writeAudit({ actor, action: 'unit.update', entityType: 'unit', entityId: id, requestId, ipAddress, after: updated });
     return send(response, 200, updated);
+  }
+
+  if (method === 'DELETE' && resource === 'units' && id) {
+    requireRole(actor, ['builder']);
+    const [existing] = await db.select().from(units).where(eq(units.id, id)).limit(1);
+    if (!existing) return send(response, 404, { error: 'Unit not found' });
+    await requirePropertyAccess(actor, existing.propertyId);
+    const [deleted] = await db.delete(units).where(eq(units.id, id)).returning();
+    await writeAudit({ actor, action: 'unit.delete', entityType: 'unit', entityId: id, requestId, ipAddress, before: deleted });
+    return send(response, 200, { deletedId: id });
   }
 
   if (method === 'POST' && resource === 'service-records' && !id) {
@@ -654,6 +740,26 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     const result = { occupancy: updatedOccupancy, lease: updatedLease };
     await writeAudit({ actor, action: 'occupancy.update', entityType: 'occupancy', entityId: id, requestId, ipAddress, before: existing, after: result });
     return send(response, 200, result);
+  }
+
+  if (method === 'DELETE' && resource === 'occupancies' && id) {
+    requireRole(actor, ['builder', 'manager']);
+    const [existing] = await db.select().from(occupancies).where(and(
+      eq(occupancies.id, id), eq(occupancies.organizationId, actor.organizationId),
+    )).limit(1);
+    if (!existing) return send(response, 404, { error: 'Occupant record not found' });
+    await requirePropertyAccess(actor, existing.propertyId);
+    await db.delete(occupancies).where(eq(occupancies.id, id));
+    const remainingOnUnit = await db
+      .select({ id: occupancies.id })
+      .from(occupancies)
+      .where(eq(occupancies.unitId, existing.unitId))
+      .limit(1);
+    if (!remainingOnUnit[0]) {
+      await db.update(units).set({ occupancyStatus: 'vacant', updatedAt: new Date() }).where(eq(units.id, existing.unitId));
+    }
+    await writeAudit({ actor, action: 'occupancy.delete', entityType: 'occupancy', entityId: id, requestId, ipAddress, before: existing });
+    return send(response, 200, { deletedId: id });
   }
 
   if (method === 'PATCH' && resource === 'service-records' && id) {

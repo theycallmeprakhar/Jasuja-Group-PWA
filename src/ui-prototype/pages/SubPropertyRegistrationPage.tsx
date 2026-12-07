@@ -6,15 +6,24 @@ import {
   Plus,
   Search,
   Store,
+  Trash2,
   X,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
 import { formatShortId } from '../../i18n';
 import { SubPropertyRecord, SubPropertyType } from '../../mock/types';
 import { SubPropertyFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { createServiceRecord, createUnit, refreshPortfolio, updateServiceRecord, updateUnit as updateUnitApi } from '../../services/backendApi';
+import {
+  createServiceRecord,
+  createUnit,
+  deleteUnit as deleteUnitApi,
+  getPortfolio,
+  updateServiceRecord,
+  updateUnit as updateUnitApi,
+} from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
+import { InlineFeedback } from '../primitives/InlineFeedback';
 import { Input, Select } from '../primitives/Input';
 
 export interface SubPropertyFormModalProps {
@@ -71,6 +80,7 @@ export function SubPropertyFormPanel({
   const [newParkingVehicleType, setNewParkingVehicleType] = useState<'4-Wheeler' | '2-Wheeler' | 'EV Bay'>('4-Wheeler');
   const [creatingNewParking, setCreatingNewParking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const availableFloors = useMemo(
     () =>
@@ -123,12 +133,14 @@ export function SubPropertyFormPanel({
     };
 
     setError(null);
+    setSaving(true);
     const trimmedNewCode = newParkingCode.trim().toUpperCase();
     const shouldCreateParkingSlot =
       payload.parkingAvailable && !payload.parkingSlotId;
 
     if (shouldCreateParkingSlot) {
       if (!trimmedNewCode) {
+        setSaving(false);
         setError('Enter a parking slot code (or select an existing parking slot) when Parking Available is checked.');
         return;
       }
@@ -136,6 +148,7 @@ export function SubPropertyFormPanel({
         (s) => s.propertyId === payload.propertyId && s.slotCode.toUpperCase() === trimmedNewCode
       );
       if (dupSlot) {
+        setSaving(false);
         setError(`Parking slot "${trimmedNewCode}" already exists for this property.`);
         return;
       }
@@ -206,10 +219,12 @@ export function SubPropertyFormPanel({
         }
       }
 
-      refreshPortfolio(hydratePortfolio);
+      hydratePortfolio(await getPortfolio());
       onSaved({ ...payload, id: saved.id }, Boolean(editingUnit));
     } catch (error) {
       setError(error instanceof Error ? error.message : `Unable to save ${labelSingular.toLowerCase()}`);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -441,21 +456,31 @@ export function SubPropertyFormPanel({
           )}
         </div>
 
+        {saving && (
+          <InlineFeedback
+            tone="info"
+            message={editingUnit ? `Saving ${labelSingular.toLowerCase()} changes…` : `Registering ${labelSingular.toLowerCase()}…`}
+          />
+        )}
+
         {error && (
-          <div
-            className="rounded-[12px] bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 text-xs font-medium text-[#991B1B]"
-            role="alert"
-          >
-            {error}
-          </div>
+          <InlineFeedback
+            tone="error"
+            message={`Save failed: ${error}`}
+            onDismiss={() => setError(null)}
+          />
         )}
 
         <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={availableFloors.length === 0}>
-            {editingUnit ? `Save ${labelSingular} Changes` : `Register ${labelSingular}`}
+          <Button type="submit" variant="primary" disabled={availableFloors.length === 0 || saving}>
+            {saving
+              ? 'Saving…'
+              : editingUnit
+              ? `Save ${labelSingular} Changes`
+              : `Register ${labelSingular}`}
           </Button>
         </div>
       </form>
@@ -476,13 +501,18 @@ export function SubPropertyRegistrationPage({
   onOpenFloor,
   onToast,
 }: SubPropertyRegistrationPageProps) {
-  const { properties, floors, subProperties, parkingSlots } = useJasujaStore();
+  const { properties, floors, subProperties, parkingSlots, hydratePortfolio } = useJasujaStore();
 
   const [search, setSearch] = useState('');
   const [propertyFilter, setPropertyFilter] = useState<string>('all');
   const [floorFilter, setFloorFilter] = useState<string>('all');
 
   const [formOpen, setFormOpen] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    tone: 'info' | 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [editingUnit, setEditingUnit] = useState<SubPropertyRecord | null>(null);
 
   const labelSingular = unitType === 'flat' ? 'Flat' : 'Shop';
@@ -541,6 +571,14 @@ export function SubPropertyRegistrationPage({
         </Button>
       </div>
 
+      {feedback && (
+        <InlineFeedback
+          tone={feedback.tone}
+          message={feedback.message}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
+
       {formOpen && (
         <SubPropertyFormPanel
           unitType={unitType}
@@ -550,6 +588,10 @@ export function SubPropertyRegistrationPage({
             setEditingUnit(null);
           }}
           onSaved={(unit, isEdit) => {
+            const msg = isEdit
+              ? `Saved changes to ${labelSingular} ${unit.unitNumber}.`
+              : `Registered ${labelSingular} ${unit.unitNumber}.`;
+            setFeedback({ tone: 'success', message: msg });
             onToast(
               isEdit ? `${labelSingular} updated` : `${labelSingular} registered`,
               `${unit.id} · ${labelSingular} ${unit.unitNumber} saved in centralized registry.`,
@@ -718,17 +760,47 @@ export function SubPropertyRegistrationPage({
                         )}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          leftIcon={<Edit3 className="w-3.5 h-3.5" />}
-                          onClick={() => {
-                            setEditingUnit(u);
-                            setFormOpen(true);
-                          }}
-                        >
-                          Edit
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+                            onClick={() => {
+                              setEditingUnit(u);
+                              setFormOpen(true);
+                            }}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            leftIcon={<Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />}
+                            onClick={async () => {
+                              if (!window.confirm(`Delete ${labelSingular.toLowerCase()} "${u.unitNumber}"?`)) {
+                                return;
+                              }
+                              setDeletingId(u.id);
+                              setFeedback({ tone: 'info', message: `Deleting ${labelSingular.toLowerCase()} ${u.unitNumber}…` });
+                              try {
+                                await deleteUnitApi(u.id);
+                                hydratePortfolio(await getPortfolio());
+                                setFeedback({ tone: 'success', message: `Deleted ${labelSingular} ${u.unitNumber}.` });
+                                onToast(`${labelSingular} deleted`, `${u.unitNumber} was removed.`, 'info');
+                              } catch (error) {
+                                const msg = error instanceof Error ? error.message : `Unable to delete ${labelSingular.toLowerCase()}`;
+                                setFeedback({ tone: 'error', message: `Delete failed: ${msg}` });
+                                onToast('Delete failed', msg, 'error');
+                              } finally {
+                                setDeletingId(null);
+                              }
+                            }}
+                            disabled={deletingId === u.id}
+                            className="text-[#DC2626] hover:bg-[#FEF2F2]"
+                          >
+                            {deletingId === u.id ? 'Deleting…' : 'Delete'}
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   );

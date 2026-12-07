@@ -34,7 +34,7 @@ export function PropertyImage({
   }
 
   return (
-    <div className={`${aspectClass} w-full overflow-hidden rounded-[12px] bg-[#F1F5F3] ${className}`}>
+    <div className={`${aspectClass} overflow-hidden rounded-[12px] bg-[#F1F5F3] ${className || 'w-full'}`}>
       <img
         src={src}
         alt={alt}

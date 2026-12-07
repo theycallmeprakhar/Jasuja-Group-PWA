@@ -32,6 +32,7 @@ import { AgreementPdfModal } from '../primitives/AgreementPdfModal';
 import { Badge } from '../primitives/Badge';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
+import { InlineFeedback } from '../primitives/InlineFeedback';
 import { Input, Select } from '../primitives/Input';
 import { PaymentProofModal, PaymentProofTarget } from '../primitives/PaymentProofModal';
 
@@ -142,6 +143,10 @@ export function ServicesModulePage({
   const [addOpen, setAddOpen] = useState(false);
   const [sendingReminders, setSendingReminders] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    tone: 'info' | 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [viewingAgreement, setViewingAgreement] = useState<RentAgreementRecord | null>(null);
   const [paymentTarget, setPaymentTarget] = useState<PaymentProofTarget | null>(null);
   const [agreementPdfDraft, setAgreementPdfDraft] = useState<{
@@ -154,6 +159,7 @@ export function ServicesModulePage({
   useEffect(() => {
     setAddOpen(false);
     setFormError(null);
+    setFeedback(null);
     setSearch('');
     setSubPropertyFilter('all');
   }, [service]);
@@ -270,20 +276,26 @@ export function ServicesModulePage({
 
   const handleSendRentReminders = async () => {
     setSendingReminders(true);
+    setFeedback({ tone: 'info', message: 'Checking unpaid leases and sending rent reminders…' });
     try {
       const result = await runRentReminders();
       refreshPortfolio(hydratePortfolio);
-      onToast(
-        'Monthly rent reminders checked',
+      const summary =
         result.createdCount > 0
           ? `Sent automated rent payment reminder to ${result.createdCount} unpaid tenant${result.createdCount === 1 ? '' : 's'}.`
-          : 'All active tenants/shopkeepers have already been reminded or paid for this month.',
+          : 'All active tenants/shopkeepers have already been reminded or paid for this month.';
+      setFeedback({ tone: 'success', message: summary });
+      onToast(
+        'Monthly rent reminders checked',
+        summary,
         'success'
       );
     } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Please try again';
+      setFeedback({ tone: 'error', message: `Reminder dispatch failed: ${msg}` });
       onToast(
         'Unable to send reminders',
-        error instanceof Error ? error.message : 'Please try again',
+        msg,
         'error'
       );
     } finally {
@@ -431,6 +443,7 @@ export function ServicesModulePage({
     }
 
     setAddOpen(false);
+    setFeedback({ tone: 'success', message: `Saved ${meta.title.toLowerCase()} record.` });
   };
 
   // Helper scope filter
@@ -634,6 +647,14 @@ export function ServicesModulePage({
           </div>
         )}
       </div>
+
+      {feedback && (
+        <InlineFeedback
+          tone={feedback.tone}
+          message={feedback.message}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
 
       {/* Scoped Property + Unit Filter Bar */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
@@ -1130,12 +1151,11 @@ export function ServicesModulePage({
             </div>
 
             {formError && (
-              <div
-                className="rounded-[12px] bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 text-xs font-medium text-[#991B1B]"
-                role="alert"
-              >
-                {formError}
-              </div>
+              <InlineFeedback
+                tone="error"
+                message={`Save failed: ${formError}`}
+                onDismiss={() => setFormError(null)}
+              />
             )}
 
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">

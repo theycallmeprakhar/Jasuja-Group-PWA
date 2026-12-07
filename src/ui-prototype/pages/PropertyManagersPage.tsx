@@ -15,9 +15,10 @@ import { formatShortId } from '../../i18n';
 import { PendingUserRecord } from '../../services/backendApi';
 import { PropertyManagerRecord } from '../../mock/types';
 import { PropertyManagerFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { refreshPortfolio, saveManager } from '../../services/backendApi';
+import { getPortfolio, saveManager } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
+import { InlineFeedback } from '../primitives/InlineFeedback';
 import { Input } from '../primitives/Input';
 
 export interface PropertyManagersPageProps {
@@ -49,6 +50,10 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
   const [temporaryPassword, setTemporaryPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    tone: 'info' | 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const filteredManagers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -132,6 +137,10 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
       return;
     }
     setSubmitting(true);
+    setFeedback({
+      tone: 'info',
+      message: editingManager ? `Saving changes to ${form.name.trim()}…` : `Adding property manager ${form.name.trim()}…`,
+    });
     try {
       await saveManager({
         name: form.name.trim(),
@@ -140,7 +149,13 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
         propertyIds: form.assignedPropertyIds,
         ...(temporaryPassword.trim() ? { password: temporaryPassword.trim() } : {}),
       });
-      refreshPortfolio(hydratePortfolio);
+      hydratePortfolio(await getPortfolio());
+      setFeedback({
+        tone: 'success',
+        message: editingManager
+          ? `Saved changes for ${form.name.trim()}.`
+          : `Added property manager ${form.name.trim()}.`,
+      });
       onToast(
         editingManager ? 'Property manager updated' : 'Property manager added',
         `${form.name} now manages ${form.assignedPropertyIds.length} ${form.assignedPropertyIds.length === 1 ? 'property' : 'properties'}.`,
@@ -150,7 +165,9 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
       setEditingManager(null);
       setTemporaryPassword('');
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Unable to save property manager');
+      const msg = error instanceof Error ? error.message : 'Unable to save property manager';
+      setFormError(msg);
+      setFeedback({ tone: 'error', message: `Save failed: ${msg}` });
     } finally {
       setSubmitting(false);
     }
@@ -173,6 +190,14 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
           Add Property Manager
         </Button>
       </div>
+
+      {feedback && (
+        <InlineFeedback
+          tone={feedback.tone}
+          message={feedback.message}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
 
       {/* Add / Edit Property Manager Form */}
       {formOpen && (
@@ -353,13 +378,19 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
               </div>
             </div>
 
+            {submitting && (
+              <InlineFeedback
+                tone="info"
+                message={editingManager ? 'Saving manager changes…' : 'Adding property manager…'}
+              />
+            )}
+
             {formError && (
-              <div
-                className="rounded-[12px] bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 text-xs font-medium text-[#991B1B]"
-                role="alert"
-              >
-                {formError}
-              </div>
+              <InlineFeedback
+                tone="error"
+                message={`Save failed: ${formError}`}
+                onDismiss={() => setFormError(null)}
+              />
             )}
 
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">

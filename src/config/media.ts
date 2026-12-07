@@ -30,13 +30,37 @@ export const PROPERTY_MEDIA: Record<
 };
 
 /**
- * Resolves a property's stored `imageKey` into a displayable image URL.
- * Returns empty string when no custom image or legacy preset key is present
- * so `PropertyImage` renders a clean placeholder instead of a hardcoded photo.
+ * Parses a property's stored `imageKey` (JSON array string, single URL/data URI,
+ * or legacy preset key) into an ordered list of displayable image URLs.
  */
-export function resolvePropertyImageSrc(imageKey?: string | null): string {
+export function parsePropertyImages(imageKey?: string | null): string[] {
   const value = imageKey?.trim();
-  if (!value) return '';
+  if (!value) return [];
+  if (value.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => resolveSingleImage(item))
+          .filter(Boolean);
+      }
+    } catch {
+      return [];
+    }
+  }
+  const single = resolveSingleImage(value);
+  return single ? [single] : [];
+}
+
+export function serializePropertyImages(images: string[]): string | null {
+  const cleaned = images.map((item) => item.trim()).filter(Boolean);
+  if (cleaned.length === 0) return null;
+  if (cleaned.length === 1) return cleaned[0];
+  return JSON.stringify(cleaned);
+}
+
+function resolveSingleImage(value: string): string {
   if (
     value.startsWith('data:image/') ||
     value.startsWith('/api/') ||
@@ -46,4 +70,11 @@ export function resolvePropertyImageSrc(imageKey?: string | null): string {
     return value;
   }
   return PROPERTY_MEDIA[value]?.src ?? '';
+}
+
+/**
+ * Resolves a property's stored `imageKey` into its primary displayable image URL.
+ */
+export function resolvePropertyImageSrc(imageKey?: string | null): string {
+  return parsePropertyImages(imageKey)[0] ?? '';
 }

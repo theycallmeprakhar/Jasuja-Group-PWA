@@ -1,11 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, Edit3, LandPlot, MapPin, Plus, Search, X } from 'lucide-react';
+import { Building2, Edit3, LandPlot, MapPin, Plus, Search, Trash2, X } from 'lucide-react';
 import { BRAND } from '../../config/brand';
 import { LandAssetRecord } from '../../mock/types';
 import { LandFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { createLandAsset, refreshPortfolio, updateLandAsset as updateLandAssetApi } from '../../services/backendApi';
+import {
+  createLandAsset,
+  deleteLandAsset as deleteLandAssetApi,
+  getPortfolio,
+  updateLandAsset as updateLandAssetApi,
+} from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
+import { InlineFeedback } from '../primitives/InlineFeedback';
 import { Input, Select } from '../primitives/Input';
 
 export interface LandRegistrationPageProps {
@@ -30,6 +36,12 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
   const [editingLand, setEditingLand] = useState<LandAssetRecord | null>(null);
   const [form, setForm] = useState<LandFormInput>(EMPTY_LAND_FORM);
   const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    tone: 'info' | 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const selectableProperties = useMemo(() => {
     return properties.filter(
@@ -83,16 +95,53 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setSaving(true);
+    setFeedback({
+      tone: 'info',
+      message: editingLand ? 'Saving land asset changes…' : 'Registering land asset…',
+    });
     try {
       const saved = editingLand
         ? await updateLandAssetApi(editingLand.id, form)
         : await createLandAsset(form);
-      refreshPortfolio(hydratePortfolio);
-      onToast(editingLand ? 'Land asset updated' : 'Land asset registered', `${saved.id} · ${saved.name} saved under ${BRAND.name}.`, 'success');
+      hydratePortfolio(await getPortfolio());
+      const msg = editingLand
+        ? `Saved changes to ${saved.name} (${saved.id}).`
+        : `Added land asset ${saved.name} (${saved.id}).`;
+      setFeedback({ tone: 'success', message: msg });
+      onToast(
+        editingLand ? 'Land asset updated' : 'Land asset registered',
+        `${saved.id} · ${saved.name} saved under ${BRAND.name}.`,
+        'success'
+      );
       setFormOpen(false);
       setEditingLand(null);
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Unable to save land asset');
+      const msg = error instanceof Error ? error.message : 'Unable to save land asset';
+      setFormError(msg);
+      setFeedback({ tone: 'error', message: `Save failed: ${msg}` });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteLand = async (land: LandAssetRecord) => {
+    if (!window.confirm(`Delete land asset "${land.name}" (${land.id})?`)) {
+      return;
+    }
+    setDeletingId(land.id);
+    setFeedback({ tone: 'info', message: `Deleting ${land.name}…` });
+    try {
+      await deleteLandAssetApi(land.id);
+      hydratePortfolio(await getPortfolio());
+      setFeedback({ tone: 'success', message: `Deleted ${land.name} (${land.id}).` });
+      onToast('Land asset deleted', `${land.name} was removed.`, 'info');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Unable to delete land asset';
+      setFeedback({ tone: 'error', message: `Delete failed: ${msg}` });
+      onToast('Delete failed', msg, 'error');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -140,6 +189,14 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
           <p className="text-xs text-[#64748B] mt-0.5">Available to link to future properties</p>
         </Card>
       </div>
+
+      {feedback && (
+        <InlineFeedback
+          tone={feedback.tone}
+          message={feedback.message}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
 
       {/* Add / Edit Land Form */}
       {formOpen && (
@@ -221,11 +278,15 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
             )}
 
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">
-              <Button variant="secondary" onClick={() => setFormOpen(false)}>
+              <Button variant="secondary" onClick={() => setFormOpen(false)} disabled={saving}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary">
-                {editingLand ? 'Save Land Changes' : 'Register Land Asset'}
+              <Button type="submit" variant="primary" disabled={saving}>
+                {saving
+                  ? 'Saving…'
+                  : editingLand
+                  ? 'Save Land Changes'
+                  : 'Register Land Asset'}
               </Button>
             </div>
           </form>
@@ -341,14 +402,26 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
                         )}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          leftIcon={<Edit3 className="w-3.5 h-3.5" />}
-                          onClick={() => openEdit(land)}
-                        >
-                          Edit
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+                            onClick={() => openEdit(land)}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            leftIcon={<Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />}
+                            onClick={() => void handleDeleteLand(land)}
+                            disabled={deletingId === land.id}
+                            className="text-[#DC2626] hover:bg-[#FEF2F2]"
+                          >
+                            {deletingId === land.id ? 'Deleting…' : 'Delete'}
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   );
