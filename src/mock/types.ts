@@ -66,7 +66,7 @@ export type PropertyRecord = {
   twoWheelerParkingSpaces: number;
   fourWheelerParkingSpaces: number;
   style: BuildingStyle;
-  imageKey: 'sahyadri' | 'kothrud' | 'baner';
+  imageKey: string;
   createdAt: string;
 };
 

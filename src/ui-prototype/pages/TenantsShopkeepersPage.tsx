@@ -2,9 +2,9 @@ import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Building2,
+  Edit3,
   FileText,
   Home,
-  LogIn,
   Search,
   Store,
   Upload,
@@ -12,8 +12,8 @@ import {
   X,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
-import { OccupantType, RentAgreementRecord, UserRecord } from '../../mock/types';
-import { createOccupancy, getPortfolio } from '../../services/backendApi';
+import { OccupantRecord, OccupantType, RentAgreementRecord, UserRecord } from '../../mock/types';
+import { createOccupancy, getPortfolio, updateOccupancy } from '../../services/backendApi';
 import { useJasujaStore } from '../../state/JasujaStore';
 import { readFileAsDataUrl } from '../../utils/documentHelpers';
 import { AgreementPdfModal } from '../primitives/AgreementPdfModal';
@@ -32,7 +32,6 @@ export interface TenantsShopkeepersPageProps {
 export function TenantsShopkeepersPage({
   activeUser,
   visiblePropertyIds,
-  onSwitchUser,
   onToast,
 }: TenantsShopkeepersPageProps) {
   const {
@@ -49,6 +48,8 @@ export function TenantsShopkeepersPage({
   const [propertyFilter, setPropertyFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingOccupant, setEditingOccupant] = useState<OccupantRecord | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [viewingAgreement, setViewingAgreement] = useState<RentAgreementRecord | null>(null);
 
   const visibleProperties = useMemo(
@@ -145,6 +146,7 @@ export function TenantsShopkeepersPage({
     presetType: OccupantType = 'tenant',
     prefill?: { displayName: string; email: string }
   ) => {
+    setEditingOccupant(null);
     setOccupantType(presetType);
     setDisplayName(prefill?.displayName ?? '');
     setEmail(prefill?.email ?? '');
@@ -155,6 +157,26 @@ export function TenantsShopkeepersPage({
     setSelectedUnitId('');
     setMonthlyRent(presetType === 'shopkeeper' ? '48000' : '32000');
     setSecurityDeposit(presetType === 'shopkeeper' ? '150000' : '96000');
+    setPdfFileMeta(null);
+    setFormError(null);
+    setDrawerOpen(true);
+  };
+
+  const openEditDrawer = (occ: OccupantRecord) => {
+    const agreement = services.rentAgreements.find(
+      (a) => a.id === occ.agreementId || a.subPropertyId === occ.subPropertyId
+    );
+    setEditingOccupant(occ);
+    setOccupantType(occ.occupantType);
+    setDisplayName(occ.displayName);
+    setEmail(occ.email);
+    setContactNumber(occ.contactNumber);
+    setSelectedPropertyId(occ.propertyId);
+    setSelectedUnitId(occ.subPropertyId);
+    setMonthlyRent(agreement ? String(agreement.monthlyRent) : '32000');
+    setSecurityDeposit(agreement ? String(agreement.securityDeposit) : '96000');
+    setStartDate(agreement?.startDate || '2026-12-01');
+    setEndDate(agreement?.endDate || '2027-11-30');
     setPdfFileMeta(null);
     setFormError(null);
     setDrawerOpen(true);
@@ -196,23 +218,41 @@ export function TenantsShopkeepersPage({
       return;
     }
 
+    setSubmitting(true);
     try {
-      await createOccupancy({
-        occupantType, displayName, email, contactNumber,
-        propertyId: selectedPropertyId, unitId: effectiveUnitId,
+      const payload = {
+        occupantType,
+        displayName,
+        email,
+        contactNumber,
+        propertyId: selectedPropertyId,
+        unitId: effectiveUnitId,
         monthlyRentPaise: Math.round(Number(monthlyRent) * 100),
         securityDepositPaise: Math.round(Number(securityDeposit) * 100),
-        startsAt: startDate, endsAt: endDate,
-      });
+        startsAt: startDate,
+        endsAt: endDate,
+      };
+      if (editingOccupant) {
+        await updateOccupancy(editingOccupant.id, payload);
+      } else {
+        await createOccupancy(payload);
+      }
       hydratePortfolio(await getPortfolio());
       onToast(
         'success',
-        `${occupantType === 'shopkeeper' ? 'Shopkeeper' : 'Tenant'} onboarded`,
-        `${displayName} is linked to the unit. Portal access activates when they register with ${email}.`
+        editingOccupant
+          ? `${occupantType === 'shopkeeper' ? 'Shopkeeper' : 'Tenant'} updated`
+          : `${occupantType === 'shopkeeper' ? 'Shopkeeper' : 'Tenant'} onboarded`,
+        editingOccupant
+          ? `${displayName}'s unit and lease details have been updated.`
+          : `${displayName} is linked to the unit. Portal access activates when they register with ${email}.`
       );
       setDrawerOpen(false);
+      setEditingOccupant(null);
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Unable to onboard occupant');
+      setFormError(error instanceof Error ? error.message : 'Unable to save occupant');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -484,7 +524,7 @@ export function TenantsShopkeepersPage({
                         )}
                       </td>
                       <td className="py-3.5 px-4">
-                        {agreement ? (
+                        {agreement && (agreement.agreementPdfName || agreement.agreementPdfUrl) ? (
                           <button
                             type="button"
                             onClick={() => setViewingAgreement(agreement)}
@@ -501,7 +541,7 @@ export function TenantsShopkeepersPage({
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <div className="inline-flex items-center justify-end gap-2">
-                          {agreement && (
+                          {agreement && (agreement.agreementPdfName || agreement.agreementPdfUrl) && (
                             <Button
                               variant="secondary"
                               size="sm"
@@ -510,16 +550,14 @@ export function TenantsShopkeepersPage({
                               PDF
                             </Button>
                           )}
-                          {onSwitchUser && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              leftIcon={<LogIn className="w-3.5 h-3.5" />}
-                              onClick={() => onSwitchUser(`USR-${occ.id}`)}
-                            >
-                              Open Portal
-                            </Button>
-                          )}
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+                            onClick={() => openEditDrawer(occ)}
+                          >
+                            Edit
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -547,7 +585,9 @@ export function TenantsShopkeepersPage({
                     id="onboard-occupant-title"
                     className="font-display text-lg font-semibold text-[#0F172A]"
                   >
-                    Add New Tenant or Shopkeeper
+                    {editingOccupant
+                      ? `Edit ${occupantType === 'shopkeeper' ? 'Shopkeeper' : 'Tenant'}`
+                      : 'Add New Tenant or Shopkeeper'}
                   </h2>
                   <p className="text-xs text-[#64748B]">
                     Links occupant to a unit, attaches Rent Agreement PDF, and activates instant
@@ -568,7 +608,7 @@ export function TenantsShopkeepersPage({
                 onSubmit={handleOnboardSubmit}
                 className="flex-1 overflow-y-auto px-6 py-5 space-y-4"
               >
-                {visiblePendingUsers.length > 0 && (
+                {!editingOccupant && visiblePendingUsers.length > 0 && (
                   <Select
                     label="Select Registered Account (optional)"
                     value={
@@ -792,6 +832,7 @@ export function TenantsShopkeepersPage({
                   <Button
                     variant="secondary"
                     size="md"
+                    disabled={submitting}
                     onClick={() => setDrawerOpen(false)}
                   >
                     Cancel
@@ -800,9 +841,14 @@ export function TenantsShopkeepersPage({
                     type="submit"
                     variant="primary"
                     size="md"
-                    leftIcon={<UserPlus className="w-4 h-4" />}
+                    disabled={submitting}
+                    leftIcon={editingOccupant ? <Edit3 className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
                   >
-                    Onboard &amp; Create Portal Login
+                    {submitting
+                      ? 'Saving…'
+                      : editingOccupant
+                        ? 'Save Changes'
+                        : 'Onboard & Create Portal Login'}
                   </Button>
                 </div>
               </form>

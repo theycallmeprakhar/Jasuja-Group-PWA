@@ -28,3 +28,22 @@ export const PROPERTY_MEDIA: Record<
     caption: 'Jasuja Group · Interior Preview',
   },
 };
+
+/**
+ * Resolves a property's stored `imageKey` into a displayable image URL.
+ * Returns empty string when no custom image or legacy preset key is present
+ * so `PropertyImage` renders a clean placeholder instead of a hardcoded photo.
+ */
+export function resolvePropertyImageSrc(imageKey?: string | null): string {
+  const value = imageKey?.trim();
+  if (!value) return '';
+  if (
+    value.startsWith('data:image/') ||
+    value.startsWith('/api/') ||
+    value.startsWith('http://') ||
+    value.startsWith('https://')
+  ) {
+    return value;
+  }
+  return PROPERTY_MEDIA[value]?.src ?? '';
+}

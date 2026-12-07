@@ -10,6 +10,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { formatShortId } from '../../i18n';
 import {
   PaymentProofRecord,
   PaymentVerificationStatus,
@@ -62,7 +63,7 @@ export function PaymentVerificationsPage({
       if (q) {
         const prop = properties.find((p) => p.id === proof.propertyId);
         const unit = subProperties.find((u) => u.id === proof.subPropertyId);
-        const hay = `${proof.id} ${proof.submittedByName} ${proof.transactionId} ${proof.billLabel} ${prop?.name ?? ''} ${unit?.unitNumber ?? ''}`.toLowerCase();
+        const hay = `${proof.id} ${formatShortId('PAY', proof.id)} ${proof.submittedByName} ${proof.transactionId} ${proof.billLabel} ${prop?.name ?? ''} ${unit?.unitNumber ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -288,7 +289,7 @@ export function PaymentVerificationsPage({
                     <div className="flex-1 min-w-0 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs font-semibold text-[#64748B]">
-                          {proof.id}
+                          {formatShortId('PAY', proof.id)}
                         </span>
                         <span className="text-[#CBD5E1]">·</span>
                         <span className="text-xs font-semibold text-[#047857]">

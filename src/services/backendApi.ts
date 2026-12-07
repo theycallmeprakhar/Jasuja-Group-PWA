@@ -69,8 +69,67 @@ export type PropertyPayload = {
   name: string; propertyType: 'residential' | 'commercial' | 'mixed-use'; address: string;
   landSizeSqFt: number; totalSizeSqFt: number;
   twoWheelerParkingSpaces: number; fourWheelerParkingSpaces: number;
-  style: 'slab' | 'podium_tower' | 'stepped'; imageKey?: string;
+  style: 'slab' | 'podium_tower' | 'stepped'; imageKey?: string | null;
 };
+
+function compressImageToDataUrl(file: File, maxWidth = 1200, quality = 0.82): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Unable to read image file'));
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? '');
+      const img = new Image();
+      img.onerror = () => resolve(dataUrl);
+      img.onload = () => {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function uploadPropertyImage(file: File): Promise<string> {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error('Please upload a JPG, PNG, or WebP image.');
+  }
+  if (file.size > 4_000_000) {
+    throw new Error('Image must be 4 MB or smaller.');
+  }
+
+  try {
+    const response = await fetch('/api/documents', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': file.type,
+        'x-file-name': file.name,
+        'x-document-purpose': 'property-image',
+      },
+      body: file,
+    });
+    if (response.ok) {
+      const doc = (await response.json()) as { id?: string };
+      if (doc.id) return `/api/documents?id=${doc.id}`;
+    }
+  } catch {
+    // Fallback to compressed inline image when Blob storage is not configured.
+  }
+
+  return compressImageToDataUrl(file);
+}
 
 export type FloorPayload = {
   propertyId: string; floorNumber: number; floorName: string; floorSizeSqFt: number;
@@ -115,6 +174,7 @@ export const replyToTicket = (id: string, body: string) => request<Record<string
 export const setTicketStatus = (id: string, status: string) => request<Record<string, unknown>>(`/api/v1/tickets/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
 export const saveManager = (input: { name?: string; email: string; contactNumber: string; propertyIds: string[]; password?: string }) => request<Record<string, unknown>>('/api/v1/managers', { method: 'POST', body: JSON.stringify(input) });
 export const createOccupancy = (input: { propertyId: string; unitId: string; occupantType: 'tenant' | 'shopkeeper'; displayName: string; email: string; contactNumber: string; monthlyRentPaise: number; securityDepositPaise: number; startsAt: string; endsAt: string }) => request<Record<string, unknown>>('/api/v1/occupancies', { method: 'POST', body: JSON.stringify(input) });
+export const updateOccupancy = (id: string, input: { propertyId: string; unitId: string; occupantType: 'tenant' | 'shopkeeper'; displayName: string; email: string; contactNumber: string; monthlyRentPaise: number; securityDepositPaise: number; startsAt: string; endsAt: string }) => request<Record<string, unknown>>(`/api/v1/occupancies/${id}`, { method: 'PATCH', body: JSON.stringify(input) });
 
 export function bootstrapOrganization(input: { organizationName: string; city: string }) {
   return request<{ organizationId: string; builderUserId: string }>('/api/bootstrap', {

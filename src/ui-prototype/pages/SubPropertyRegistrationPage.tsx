@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
+import { formatShortId } from '../../i18n';
 import { SubPropertyRecord, SubPropertyType } from '../../mock/types';
 import { SubPropertyFormInput, useJasujaStore } from '../../state/JasujaStore';
 import { createServiceRecord, createUnit, getPortfolio, updateServiceRecord, updateUnit as updateUnitApi } from '../../services/backendApi';
@@ -218,7 +219,7 @@ export function SubPropertyFormPanel({
         <div>
           <h2 className="font-display text-lg font-semibold text-[#0F172A]">
             {editingUnit
-              ? `Edit ${labelSingular} · ${editingUnit.id}`
+              ? `Edit ${labelSingular} · ${formatShortId(unitType === 'flat' ? 'FLAT' : 'SHOP', editingUnit.id)}`
               : `Register New ${labelSingular}`}
           </h2>
           <p className="text-xs text-[#64748B] mt-0.5">
@@ -254,7 +255,7 @@ export function SubPropertyFormPanel({
                 ? [{ value: '', label: 'No properties registered' }]
                 : properties.map((p) => ({
                     value: p.id,
-                    label: `${p.id} · ${p.name}`,
+                    label: `${formatShortId('PROP', p.id)} · ${p.name}`,
                   }))
             }
           />
@@ -269,7 +270,7 @@ export function SubPropertyFormPanel({
                 ? [{ value: '', label: 'No floors registered for this property' }]
                 : availableFloors.map((f) => ({
                     value: f.id,
-                    label: `${f.floorName} (${f.id})`,
+                    label: `${f.floorName} (${formatShortId('FLR', f.id)})`,
                   }))
             }
           />

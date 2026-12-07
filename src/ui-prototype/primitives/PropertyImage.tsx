@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Building2 } from 'lucide-react';
 
 export interface PropertyImageProps {
@@ -15,6 +15,10 @@ export function PropertyImage({
   aspectClass = 'aspect-[4/3]',
 }: PropertyImageProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (failed || !src) {
     return (

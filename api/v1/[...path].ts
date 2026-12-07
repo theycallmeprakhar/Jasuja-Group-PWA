@@ -36,7 +36,7 @@ const propertyInput = z.object({
   twoWheelerParkingSpaces: z.number().int().nonnegative().default(0),
   fourWheelerParkingSpaces: z.number().int().nonnegative().default(0),
   style: z.enum(['slab', 'podium_tower', 'stepped']).default('slab'),
-  imageKey: z.string().max(80).optional(),
+  imageKey: z.string().max(1_500_000).nullable().optional(),
 });
 
 const ticketInput = z.object({
@@ -489,6 +489,92 @@ async function route(request: IncomingMessage, response: ServerResponse) {
     const result = { occupancy, lease };
     await writeAudit({ actor, action: 'occupancy.create', entityType: 'occupancy', entityId: result.occupancy.id, requestId, ipAddress, after: result });
     return send(response, 201, result);
+  }
+
+  if (method === 'PATCH' && resource === 'occupancies' && id) {
+    requireRole(actor, ['builder', 'manager']);
+    const input = occupancyInput.parse(await readJson(request));
+    await requirePropertyAccess(actor, input.propertyId);
+
+    const [existing] = await db.select().from(occupancies).where(and(
+      eq(occupancies.id, id), eq(occupancies.organizationId, actor.organizationId),
+    )).limit(1);
+    if (!existing) return send(response, 404, { error: 'Occupant record not found' });
+
+    const normalizedEmail = input.email.trim().toLowerCase();
+    if (isSuperAdminEmail(normalizedEmail)) {
+      return send(response, 409, {
+        error: 'The Builder — Super Admin account cannot be mapped to a tenant or shopkeeper.',
+      });
+    }
+
+    const [targetUser] = await db.select().from(users).where(sql`lower(${users.email}) = ${normalizedEmail}`).limit(1);
+    if (targetUser) {
+      const [existingMembership] = await db
+        .select({ role: memberships.role })
+        .from(memberships)
+        .where(and(eq(memberships.organizationId, actor.organizationId), eq(memberships.userId, targetUser.id)))
+        .limit(1);
+      if (existingMembership?.role === 'builder') {
+        return send(response, 409, {
+          error: 'Builder — Super Admin accounts cannot be mapped to a tenant or shopkeeper.',
+        });
+      }
+      await db.insert(memberships).values({
+        organizationId: actor.organizationId, userId: targetUser.id, role: 'tenant',
+        contactNumber: input.contactNumber, status: 'active',
+      }).onConflictDoUpdate({
+        target: [memberships.organizationId, memberships.userId],
+        set: { role: 'tenant', contactNumber: input.contactNumber, status: 'active', updatedAt: new Date() },
+      });
+    }
+
+    const [updatedOccupancy] = await db.update(occupancies).set({
+      propertyId: input.propertyId,
+      unitId: input.unitId,
+      userId: targetUser?.id ?? existing.userId,
+      occupantType: input.occupantType,
+      displayName: input.displayName,
+      email: normalizedEmail,
+      contactNumber: input.contactNumber,
+      startDate: input.startsAt,
+      endDate: input.endsAt,
+      updatedAt: new Date(),
+    }).where(eq(occupancies.id, id)).returning();
+
+    const [existingLease] = await db.select().from(leases).where(eq(leases.occupancyId, id)).limit(1);
+    const [updatedLease] = existingLease
+      ? await db.update(leases).set({
+          monthlyRentPaise: input.monthlyRentPaise,
+          securityDepositPaise: input.securityDepositPaise,
+          startsAt: input.startsAt,
+          endsAt: input.endsAt,
+          updatedAt: new Date(),
+        }).where(eq(leases.id, existingLease.id)).returning()
+      : await db.insert(leases).values({
+          occupancyId: id,
+          monthlyRentPaise: input.monthlyRentPaise,
+          securityDepositPaise: input.securityDepositPaise,
+          startsAt: input.startsAt,
+          endsAt: input.endsAt,
+          status: 'active',
+        }).returning();
+
+    if (existing.unitId !== input.unitId) {
+      const remainingOnOldUnit = await db
+        .select({ id: occupancies.id })
+        .from(occupancies)
+        .where(eq(occupancies.unitId, existing.unitId))
+        .limit(1);
+      if (!remainingOnOldUnit[0]) {
+        await db.update(units).set({ occupancyStatus: 'vacant', updatedAt: new Date() }).where(eq(units.id, existing.unitId));
+      }
+    }
+    await db.update(units).set({ occupancyStatus: 'occupied', updatedAt: new Date() }).where(eq(units.id, input.unitId));
+
+    const result = { occupancy: updatedOccupancy, lease: updatedLease };
+    await writeAudit({ actor, action: 'occupancy.update', entityType: 'occupancy', entityId: id, requestId, ipAddress, before: existing, after: result });
+    return send(response, 200, result);
   }
 
   if (method === 'PATCH' && resource === 'service-records' && id) {

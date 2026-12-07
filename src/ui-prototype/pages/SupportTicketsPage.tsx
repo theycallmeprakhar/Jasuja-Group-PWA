@@ -11,6 +11,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { formatDateTimeIST, formatShortId } from '../../i18n';
 import {
   SupportTicketCategory,
   SupportTicketStatus,
@@ -141,6 +142,7 @@ export function SupportTicketsPage({
         subProperties.find((u) => u.id === t.subPropertyId)?.unitNumber.toLowerCase() ?? '';
       return (
         t.id.toLowerCase().includes(q) ||
+        formatShortId('TKT', t.id).toLowerCase().includes(q) ||
         t.subject.toLowerCase().includes(q) ||
         t.raisedByName.toLowerCase().includes(q) ||
         t.category.toLowerCase().includes(q) ||
@@ -448,7 +450,7 @@ export function SupportTicketsPage({
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="font-mono text-[11px] font-medium text-[#64748B] tabular-nums">
-                          {t.id}
+                          {formatShortId('TKT', t.id)}
                         </span>
                         {t.priority === 'Urgent' && (
                           <span className="text-[11px] font-semibold text-[#B91C1C]">
@@ -456,7 +458,7 @@ export function SupportTicketsPage({
                           </span>
                         )}
                       </div>
-                      <span className="text-[11px] text-[#64748B] shrink-0">{t.updatedAt}</span>
+                      <span className="text-[11px] text-[#64748B] shrink-0">{formatDateTimeIST(t.updatedAt)}</span>
                     </div>
 
                     <p
@@ -489,7 +491,7 @@ export function SupportTicketsPage({
                     {lastMsg && (
                       <p className="mt-2 text-[11.5px] text-[#475569] line-clamp-1">
                         <span className="font-medium text-[#334155]">
-                          {lastMsg.senderRole === 'tenant' ? 'Occupant' : lastMsg.senderName}:
+                          {lastMsg.senderName}:
                         </span>{' '}
                         {lastMsg.body}
                       </p>
@@ -523,7 +525,7 @@ export function SupportTicketsPage({
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs font-medium text-[#64748B] tabular-nums">
-                      {selectedTicket.id}
+                      {formatShortId('TKT', selectedTicket.id)}
                     </span>
                     <span className="text-[#CBD5E1]">·</span>
                     <span className="text-xs font-medium text-[#475569]">
@@ -547,7 +549,20 @@ export function SupportTicketsPage({
                     <span className="font-medium text-[#334155]">
                       {selectedTicket.raisedByName}
                     </span>{' '}
-                    ({selectedTicket.occupantType === 'shopkeeper' ? 'Shopkeeper' : 'Tenant'}) ·{' '}
+                    ({selectedTicket.occupantType === 'shopkeeper' ? 'Shopkeeper' : 'Tenant'})
+                    {(() => {
+                      const occ =
+                        occupants.find((o) => o.subPropertyId === selectedTicket.subPropertyId) ??
+                        occupants.find((o) => o.displayName === selectedTicket.raisedByName);
+                      if (!occ) return null;
+                      return (
+                        <>
+                          {occ.contactNumber ? ` · ${occ.contactNumber}` : ''}
+                          {occ.email ? ` · ${occ.email}` : ''}
+                        </>
+                      );
+                    })()}
+                    {' · '}
                     {selectedProp?.name ?? selectedTicket.propertyId}
                     {selectedUnit
                       ? ` · ${selectedUnit.type === 'flat' ? 'Flat' : 'Shop'} ${selectedUnit.unitNumber}`
@@ -625,7 +640,7 @@ export function SupportTicketsPage({
                           </div>
                           <span className="text-[11px] text-[#64748B] flex items-center gap-1">
                             <Clock className="w-3 h-3" />
-                            {msg.sentAt}
+                            {formatDateTimeIST(msg.sentAt)}
                           </span>
                         </div>
                         <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap text-[#1E293B]">

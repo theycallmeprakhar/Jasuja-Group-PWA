@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Edit3,
@@ -7,14 +7,16 @@ import {
   MapPin,
   Plus,
   Search,
+  Upload,
   UserCheck,
   X,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
-import { PROPERTY_MEDIA } from '../../config/media';
+import { formatShortId } from '../../i18n';
+import { resolvePropertyImageSrc } from '../../config/media';
 import { PropertyRecord, PropertyType, Role } from '../../mock/types';
 import { PropertyFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { createProperty, getPortfolio, updateProperty as updatePropertyApi } from '../../services/backendApi';
+import { createProperty, getPortfolio, updateProperty as updatePropertyApi, uploadPropertyImage } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input, Select } from '../primitives/Input';
@@ -44,6 +46,7 @@ const EMPTY_FORM: PropertyFormInput = {
   twoWheelerParkingSpaces: 0,
   fourWheelerParkingSpaces: 0,
   assignedManagerId: null,
+  imageKey: null,
 };
 
 export function PropertiesPage({
@@ -68,7 +71,9 @@ export function PropertiesPage({
   const [formOpen, setFormOpen] = useState(false);
   const [editingProperty, setEditingProperty] = useState<PropertyRecord | null>(null);
   const [form, setForm] = useState<PropertyFormInput>(EMPTY_FORM);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const visibleSet = useMemo(() => new Set(visiblePropertyIds), [visiblePropertyIds]);
 
@@ -121,6 +126,7 @@ export function PropertiesPage({
       fourWheelerParkingSpaces: prop.fourWheelerParkingSpaces,
       assignedManagerId: assignedMgr?.id ?? null,
       style: prop.style,
+      imageKey: prop.imageKey || null,
     });
     setFormError(null);
     setFormOpen(true);
@@ -136,6 +142,22 @@ export function PropertiesPage({
     }));
   };
 
+  const handleImageFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFormError(null);
+    setUploadingImage(true);
+    try {
+      const imageKey = await uploadPropertyImage(file);
+      setForm((prev) => ({ ...prev, imageKey }));
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Unable to upload building image');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -146,6 +168,7 @@ export function PropertiesPage({
         twoWheelerParkingSpaces: Number(form.twoWheelerParkingSpaces),
         fourWheelerParkingSpaces: Number(form.fourWheelerParkingSpaces),
         style: form.style ?? 'slab' as const,
+        imageKey: form.imageKey ?? null,
       };
       const saved = editingProperty
         ? await updatePropertyApi(editingProperty.id, payload)
@@ -187,7 +210,7 @@ export function PropertiesPage({
             <div>
               <h2 className="font-display text-lg font-semibold text-[#0F172A]">
                 {editingProperty
-                  ? `Edit Property · ${editingProperty.id}`
+                  ? `Edit Property · ${formatShortId('PROP', editingProperty.id)}`
                   : 'Register New Property'}
               </h2>
               <p className="text-xs text-[#64748B] mt-0.5">
@@ -233,7 +256,7 @@ export function PropertiesPage({
                   { value: '', label: 'None (Not linked to a land record)' },
                   ...selectableLands.map((l) => ({
                     value: l.id,
-                    label: `${l.id} · ${l.name} (${l.totalAreaSqFt.toLocaleString('en-IN')} ${BRAND.areaUnit})`,
+                    label: `${formatShortId('LAND', l.id)} · ${l.name} (${l.totalAreaSqFt.toLocaleString('en-IN')} ${BRAND.areaUnit})`,
                   })),
                 ]}
               />
@@ -303,6 +326,57 @@ export function PropertiesPage({
                   })),
                 ]}
               />
+
+              <div className="md:col-span-2 lg:col-span-3 space-y-2">
+                <label className="block text-sm font-medium text-[#0F172A]">
+                  Building / Office Preview Image (Optional)
+                </label>
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={handleImageFileSelect}
+                />
+                <div className="rounded-[12px] border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <PropertyImage
+                      src={resolvePropertyImageSrc(form.imageKey)}
+                      alt={form.name || 'Building preview'}
+                      aspectClass="aspect-[16/9]"
+                      className="w-32 shrink-0 border border-[#E2E8F0]"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-[#0F172A]">
+                        {form.imageKey ? 'Custom building preview ready' : 'No building image uploaded'}
+                      </p>
+                      <p className="text-[11px] text-[#64748B] mt-0.5">
+                        Upload a JPG, PNG, or WebP photo (max 4 MB) to display on property cards and overview.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Upload className="w-3.5 h-3.5" />}
+                      disabled={uploadingImage}
+                      onClick={() => imageInputRef.current?.click()}
+                    >
+                      {uploadingImage ? 'Uploading…' : form.imageKey ? 'Change Image' : 'Upload Image'}
+                    </Button>
+                    {form.imageKey && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setForm((prev) => ({ ...prev, imageKey: null }))}
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {formError && (
@@ -399,13 +473,13 @@ export function PropertiesPage({
             const linkedLand = prop.linkedLandId
               ? landAssets.find((l) => l.id === prop.linkedLandId)
               : null;
-            const media = PROPERTY_MEDIA[prop.imageKey] ?? PROPERTY_MEDIA.sahyadri;
+            const imageSrc = resolvePropertyImageSrc(prop.imageKey);
 
             return (
               <Card key={prop.id} padding="none" className="overflow-hidden flex flex-col">
                 <div className="relative">
                   <PropertyImage
-                    src={media.src}
+                    src={imageSrc}
                     alt={prop.name}
                     aspectClass="aspect-[16/9]"
                     className="rounded-none border-0"
@@ -415,7 +489,7 @@ export function PropertiesPage({
                 <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2 text-xs text-[#64748B]">
-                      <span className="font-mono-num font-medium text-[#047857]">{prop.id}</span>
+                      <span className="font-mono-num font-medium text-[#047857]">{formatShortId('PROP', prop.id)}</span>
                       <span>{TYPE_LABELS[prop.type]}</span>
                     </div>
 
@@ -466,7 +540,7 @@ export function PropertiesPage({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[#64748B]">Linked Land</span>
                         <span className="truncate max-w-[175px] font-medium text-[#0F172A]">
-                          {linkedLand ? `${linkedLand.id} · ${linkedLand.name}` : 'None'}
+                          {linkedLand ? `${formatShortId('LAND', linkedLand.id)} · ${linkedLand.name}` : 'None'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">

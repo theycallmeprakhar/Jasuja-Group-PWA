@@ -21,6 +21,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
+import { formatShortId } from '../../i18n';
+import { resolvePropertyImageSrc } from '../../config/media';
 import { deriveBuildingScene } from '../../mock/data';
 import { FloorRecord, Role, ServiceModuleKey } from '../../mock/types';
 import { FloorFormInput, useJasujaStore } from '../../state/JasujaStore';
@@ -28,6 +30,7 @@ import { createFloor, getPortfolio, updateFloor as updateFloorApi } from '../../
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input } from '../primitives/Input';
+import { PropertyImage } from '../primitives/PropertyImage';
 import { BuildingExplorer3D } from '../three/BuildingExplorer3D';
 
 export interface PropertyDetailPageProps {
@@ -193,7 +196,7 @@ export function PropertyDetailPage({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-xs text-[#64748B]">
-            <span className="font-mono-num font-semibold text-[#047857]">{property.id}</span>
+            <span className="font-mono-num font-semibold text-[#047857]">{formatShortId('PROP', property.id)}</span>
             <span aria-hidden="true">·</span>
             <span className="capitalize">{property.type}</span>
           </div>
@@ -310,7 +313,7 @@ export function PropertyDetailPage({
             <div>
               <h2 className="font-display text-lg font-semibold text-[#0F172A]">
                 {editingFloor
-                  ? `Edit Floor · ${editingFloor.id}`
+                  ? `Edit Floor · ${formatShortId('FLR', editingFloor.id)}`
                   : `Register Floor under ${property.name}`}
               </h2>
               <p className="text-xs text-[#64748B] mt-0.5">
@@ -431,7 +434,7 @@ export function PropertyDetailPage({
                       return (
                         <tr key={fl.id} className="hover:bg-[#F8FAFC] transition-colors">
                           <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
-                            {fl.id}
+                            {formatShortId('FLR', fl.id)}
                           </td>
                           <td className="py-3 px-4 font-semibold text-[#0F172A]">
                             {fl.floorName}
@@ -502,7 +505,7 @@ export function PropertyDetailPage({
                           <p className="font-semibold text-[#0F172A]">
                             Flat {flat.unitNumber}{' '}
                             <span className="font-mono-num font-normal text-[#64748B]">
-                              · {flat.id}
+                              · {formatShortId('FLAT', flat.id)}
                             </span>
                           </p>
                           <p className="text-[#64748B] mt-0.5">
@@ -544,7 +547,7 @@ export function PropertyDetailPage({
                           <p className="font-semibold text-[#0F172A]">
                             Shop {shop.unitNumber}{' '}
                             <span className="font-mono-num font-normal text-[#64748B]">
-                              · {shop.id}
+                              · {formatShortId('SHOP', shop.id)}
                             </span>
                           </p>
                           <p className="text-[#64748B] mt-0.5">
@@ -564,8 +567,24 @@ export function PropertyDetailPage({
           </div>
         </div>
 
-        {/* Right 4 Columns: Manager, Land Link, Parking Summary & Available Services */}
+        {/* Right 4 Columns: Building Preview, Manager, Land Link, Parking Summary & Available Services */}
         <div className="xl:col-span-4 space-y-5">
+          {/* Building / Office Preview */}
+          <Card padding="none" className="overflow-hidden">
+            <PropertyImage
+              src={resolvePropertyImageSrc(property.imageKey)}
+              alt={property.name}
+              aspectClass="aspect-[16/9]"
+              className="rounded-none border-0"
+            />
+            <div className="px-4 py-3 border-t border-[#E2E8F0] flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[#0F172A]">Building Preview</span>
+              <span className="text-[#64748B]">
+                {resolvePropertyImageSrc(property.imageKey) ? 'Uploaded photo' : 'No photo uploaded'}
+              </span>
+            </div>
+          </Card>
+
           {/* Assigned Manager & Linked Land */}
           <Card padding="md" className="space-y-4">
             <h2 className="font-display text-base font-semibold text-[#0F172A]">

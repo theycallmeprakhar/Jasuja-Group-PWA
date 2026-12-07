@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Edit3, Home, Layers, Plus, Store } from 'lucide-react';
 import { BRAND } from '../../config/brand';
+import { formatShortId } from '../../i18n';
 import { Role, SubPropertyRecord, SubPropertyType } from '../../mock/types';
 import { useJasujaStore } from '../../state/JasujaStore';
 import { Button } from '../primitives/Button';
@@ -65,11 +66,11 @@ export function FloorDetailPage({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-[#64748B]">
-            <span className="font-mono-num font-semibold text-[#047857]">{floor.id}</span>
+            <span className="font-mono-num font-semibold text-[#047857]">{formatShortId('FLR', floor.id)}</span>
             <span aria-hidden="true">·</span>
             <span>{property.name}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono-num">{property.id}</span>
+            <span className="font-mono-num">{formatShortId('PROP', property.id)}</span>
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#0F172A] inline-flex items-center gap-2.5">
             <Layers className="w-6 h-6 text-[#047857]" aria-hidden="true" />
@@ -222,7 +223,7 @@ export function FloorDetailPage({
                   return (
                     <tr key={flat.id} className="hover:bg-[#F8FAFC]">
                       <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
-                        {flat.id}
+                        {formatShortId('FLAT', flat.id)}
                       </td>
                       <td className="py-3 px-4 font-semibold text-[#0F172A]">
                         Flat {flat.unitNumber}
@@ -311,7 +312,7 @@ export function FloorDetailPage({
                   return (
                     <tr key={shop.id} className="hover:bg-[#F8FAFC]">
                       <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
-                        {shop.id}
+                        {formatShortId('SHOP', shop.id)}
                       </td>
                       <td className="py-3 px-4 font-semibold text-[#0F172A]">
                         Shop {shop.unitNumber}

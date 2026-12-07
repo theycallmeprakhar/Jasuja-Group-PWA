@@ -82,7 +82,8 @@ export default async function documentHandler(request: IncomingMessage, response
       response.statusCode = 200;
       response.setHeader('Content-Type', record.contentType);
       response.setHeader('Content-Length', record.byteSize);
-      response.setHeader('Content-Disposition', `attachment; filename="${safeName(record.fileName)}"`);
+      const disposition = record.contentType.startsWith('image/') ? 'inline' : 'attachment';
+      response.setHeader('Content-Disposition', `${disposition}; filename="${safeName(record.fileName)}"`);
       response.setHeader('Cache-Control', 'private, no-store');
       Readable.fromWeb(result.stream as never).pipe(response);
       return;

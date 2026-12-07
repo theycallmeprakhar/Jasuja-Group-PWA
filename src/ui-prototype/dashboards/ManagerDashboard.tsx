@@ -19,7 +19,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
-import { PROPERTY_MEDIA } from '../../config/media';
+import { resolvePropertyImageSrc } from '../../config/media';
 import { formatINR } from '../../i18n';
 import { ServiceModuleKey, WorkspaceScreen } from '../../mock/types';
 import { useJasujaStore } from '../../state/JasujaStore';
@@ -642,11 +642,11 @@ export function ManagerDashboard({
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
               {displayedProperties.map((prop) => {
                 const counts = getPropertyCounts(prop.id);
-                const media = PROPERTY_MEDIA[prop.imageKey] ?? PROPERTY_MEDIA.sahyadri;
+                const imageSrc = resolvePropertyImageSrc(prop.imageKey);
                 return (
                   <Card key={prop.id} padding="none" className="overflow-hidden flex flex-col">
                     <PropertyImage
-                      src={media.src}
+                      src={imageSrc}
                       alt={prop.name}
                       aspectClass="aspect-[16/9]"
                       className="rounded-none border-0"

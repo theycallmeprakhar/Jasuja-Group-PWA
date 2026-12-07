@@ -65,6 +65,7 @@ export interface PropertyFormInput {
   fourWheelerParkingSpaces: number;
   assignedManagerId: string | null;
   style?: BuildingStyle;
+  imageKey?: string | null;
 }
 
 export interface FloorFormInput {
@@ -261,12 +262,6 @@ function defaultStyleForType(type: PropertyType): BuildingStyle {
   return 'slab';
 }
 
-function defaultImageForType(type: PropertyType): 'sahyadri' | 'kothrud' | 'baner' {
-  if (type === 'commercial') return 'baner';
-  if (type === 'mixed-use') return 'kothrud';
-  return 'sahyadri';
-}
-
 export function JasujaStoreProvider({ children }: { children: React.ReactNode }) {
   const [properties, setProperties] = useState<PropertyRecord[]>([]);
   const [landAssets, setLandAssets] = useState<LandAssetRecord[]>([]);
@@ -301,7 +296,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       twoWheelerParkingSpaces: property.twoWheelerParkingSpaces ?? 0,
       fourWheelerParkingSpaces: property.fourWheelerParkingSpaces ?? 0,
       style: property.style as BuildingStyle,
-      imageKey: property.imageKey === 'kothrud' || property.imageKey === 'baner' ? property.imageKey : 'sahyadri',
+      imageKey: property.imageKey ?? '',
       createdAt: property.createdAt,
     })));
     setLandAssets(portfolio.landAssets.map((land) => ({
@@ -405,51 +400,103 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         createdAt: String(occupancy.createdAt),
       };
     }));
-    nextServices.paymentProofs = portfolio.payments.map((row) => ({
-      id: String(row.id),
-      propertyId: String(row.propertyId),
-      subPropertyId: row.unitId ? String(row.unitId) : null,
-      submittedByUserId: String(row.submittedByUserId),
-      submittedByName: String(row.submittedByUserId),
-      occupantType: 'tenant',
-      billType: String(row.billType) as PaymentBillType,
-      linkedRecordId: '',
-      billLabel: `${String(row.billType)} payment`,
-      amount: Number(row.amountPaise) / 100,
-      paymentMode: String(row.paymentMode) as PaymentMode,
-      transactionId: String(row.transactionId),
-      paymentDate: String(row.submittedAt).slice(0, 10),
-      proofImageName: row.proofDocumentId ? 'Uploaded receipt' : 'Receipt not attached',
-      proofImageUrl: '',
-      status: row.status === 'approved' ? 'Approved' : row.status === 'rejected' ? 'Rejected' : 'Pending Verification',
-      submittedAt: String(row.submittedAt),
-      reviewedAt: row.reviewedAt ? String(row.reviewedAt) : undefined,
-      rejectionReason: row.rejectionReason ? String(row.rejectionReason) : undefined,
-    }));
-    nextServices.supportTickets = portfolio.tickets.map((row) => ({
-      id: String(row.id),
-      propertyId: String(row.propertyId),
-      subPropertyId: row.unitId ? String(row.unitId) : '',
-      raisedByUserId: String(row.raisedByUserId),
-      raisedByName: String(row.raisedByUserId),
-      occupantType: 'tenant',
-      subject: String(row.subject),
-      category: String(row.category) as SupportTicketCategory,
-      priority: row.priority === 'urgent' ? 'Urgent' : 'Normal',
-      status: row.status === 'replied' ? 'Replied' : row.status === 'resolved' || row.status === 'closed' ? 'Resolved' : 'Open',
-      createdAt: String(row.createdAt),
-      updatedAt: String(row.updatedAt),
-      messages: portfolio.ticketMessages
-        .filter((message) => String(message.ticketId) === String(row.id))
-        .map((message) => ({
-          id: String(message.id),
-          senderUserId: String(message.senderUserId),
-          senderName: String(message.senderUserId),
-          senderRole: String(message.senderUserId) === String(row.raisedByUserId) ? 'tenant' : 'manager',
-          body: String(message.body),
-          sentAt: String(message.createdAt),
-        })),
-    }));
+    for (const lease of portfolio.leases) {
+      const occupancy = portfolio.occupancies.find((item) => String(item.id) === String(lease.occupancyId));
+      if (!occupancy) continue;
+      const leaseId = String(lease.id);
+      const unitId = String(occupancy.unitId);
+      if (nextServices.rentAgreements.some((a) => a.id === leaseId || a.subPropertyId === unitId)) {
+        continue;
+      }
+      nextServices.rentAgreements.push({
+        id: leaseId,
+        propertyId: String(occupancy.propertyId),
+        subPropertyId: unitId,
+        occupantName: String(occupancy.displayName),
+        monthlyRent: Math.round(Number(lease.monthlyRentPaise ?? 0) / 100),
+        securityDeposit: Math.round(Number(lease.securityDepositPaise ?? 0) / 100),
+        startDate: String(lease.startsAt ?? '').slice(0, 10),
+        endDate: String(lease.endsAt ?? '').slice(0, 10),
+        status: 'Active',
+      });
+    }
+    const userLookup = new Map<string, { name: string; role: Role; occupantType?: OccupantType }>();
+    for (const member of portfolio.members) {
+      const uid = String(member.userId);
+      const role = (['builder', 'manager', 'tenant', 'staff'].includes(String(member.role))
+        ? String(member.role)
+        : 'tenant') as Role;
+      userLookup.set(uid, { name: String(member.name || 'Member'), role });
+    }
+    for (const occupancy of portfolio.occupancies) {
+      if (!occupancy.userId) continue;
+      const uid = String(occupancy.userId);
+      const existing = userLookup.get(uid);
+      userLookup.set(uid, {
+        name: String(occupancy.displayName || existing?.name || 'Occupant'),
+        role: existing?.role ?? 'tenant',
+        occupantType: String(occupancy.occupantType) === 'shopkeeper' ? 'shopkeeper' : 'tenant',
+      });
+    }
+
+    nextServices.paymentProofs = portfolio.payments.map((row) => {
+      const submitterId = String(row.submittedByUserId);
+      const submitter = userLookup.get(submitterId);
+      return {
+        id: String(row.id),
+        propertyId: String(row.propertyId),
+        subPropertyId: row.unitId ? String(row.unitId) : null,
+        submittedByUserId: submitterId,
+        submittedByName: submitter?.name ?? 'Occupant',
+        occupantType: submitter?.occupantType ?? 'tenant',
+        billType: String(row.billType) as PaymentBillType,
+        linkedRecordId: '',
+        billLabel: `${String(row.billType)} payment`,
+        amount: Number(row.amountPaise) / 100,
+        paymentMode: String(row.paymentMode) as PaymentMode,
+        transactionId: String(row.transactionId),
+        paymentDate: String(row.submittedAt).slice(0, 10),
+        proofImageName: row.proofDocumentId ? 'Uploaded receipt' : 'Receipt not attached',
+        proofImageUrl: '',
+        status: row.status === 'approved' ? 'Approved' : row.status === 'rejected' ? 'Rejected' : 'Pending Verification',
+        submittedAt: String(row.submittedAt),
+        reviewedAt: row.reviewedAt ? String(row.reviewedAt) : undefined,
+        rejectionReason: row.rejectionReason ? String(row.rejectionReason) : undefined,
+      };
+    });
+    nextServices.supportTickets = portfolio.tickets.map((row) => {
+      const raiserId = String(row.raisedByUserId);
+      const raiser = userLookup.get(raiserId);
+      return {
+        id: String(row.id),
+        propertyId: String(row.propertyId),
+        subPropertyId: row.unitId ? String(row.unitId) : '',
+        raisedByUserId: raiserId,
+        raisedByName: raiser?.name ?? 'Occupant',
+        occupantType: raiser?.occupantType ?? 'tenant',
+        subject: String(row.subject),
+        category: String(row.category) as SupportTicketCategory,
+        priority: row.priority === 'urgent' ? 'Urgent' : 'Normal',
+        status: row.status === 'replied' ? 'Replied' : row.status === 'resolved' || row.status === 'closed' ? 'Resolved' : 'Open',
+        createdAt: String(row.createdAt),
+        updatedAt: String(row.updatedAt),
+        messages: portfolio.ticketMessages
+          .filter((message) => String(message.ticketId) === String(row.id))
+          .map((message) => {
+            const senderId = String(message.senderUserId);
+            const sender = userLookup.get(senderId);
+            const fallbackRole: Role = senderId === raiserId ? 'tenant' : 'manager';
+            return {
+              id: String(message.id),
+              senderUserId: senderId,
+              senderName: sender?.name ?? (senderId === raiserId ? (raiser?.name ?? 'Occupant') : 'Property Manager'),
+              senderRole: sender?.role ?? fallbackRole,
+              body: String(message.body),
+              sentAt: String(message.createdAt),
+            };
+          }),
+      };
+    });
     setServices(nextServices);
     setPendingUsers(portfolio.pendingUsers ?? []);
   }, []);
@@ -623,7 +670,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         twoWheelerParkingSpaces: Number(input.twoWheelerParkingSpaces),
         fourWheelerParkingSpaces: Number(input.fourWheelerParkingSpaces),
         style: input.style ?? defaultStyleForType(input.type),
-        imageKey: defaultImageForType(input.type),
+        imageKey: input.imageKey ?? '',
         createdAt: todayISO(),
       };
 
@@ -673,6 +720,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         twoWheelerParkingSpaces: Number(input.twoWheelerParkingSpaces),
         fourWheelerParkingSpaces: Number(input.fourWheelerParkingSpaces),
         style: input.style ?? existing.style,
+        imageKey: input.imageKey !== undefined ? (input.imageKey ?? '') : existing.imageKey,
       };
 
       setProperties((prev) => prev.map((p) => (p.id === id ? updated : p)));

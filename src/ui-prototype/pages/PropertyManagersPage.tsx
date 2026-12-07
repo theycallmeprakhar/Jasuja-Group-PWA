@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
+import { formatShortId } from '../../i18n';
 import { PendingUserRecord } from '../../services/backendApi';
 import { PropertyManagerRecord } from '../../mock/types';
 import { PropertyManagerFormInput, useJasujaStore } from '../../state/JasujaStore';
@@ -180,7 +181,7 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
             <div>
               <h2 className="font-display text-lg font-semibold text-[#0F172A]">
                 {editingManager
-                  ? `Edit Property Manager · ${editingManager.id}`
+                  ? `Edit Property Manager · ${formatShortId('MGR', editingManager.id)}`
                   : 'Add New Property Manager'}
               </h2>
               <p className="text-xs text-[#64748B] mt-0.5">
@@ -333,7 +334,7 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
                           {prop.name}
                         </span>
                         <span className="block text-xs text-[#64748B] font-mono-num">
-                          {prop.id} · {prop.type}
+                          {formatShortId('PROP', prop.id)} · {prop.type}
                         </span>
                         {ownedByOther && !checked && (
                           <span className="block text-[11px] text-[#B45309] mt-1">
@@ -444,7 +445,7 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="font-mono-num text-xs font-medium text-[#047857]">{mgr.id}</p>
+                      <p className="font-mono-num text-xs font-medium text-[#047857]">{formatShortId('MGR', mgr.id)}</p>
                       <h2 className="font-display text-lg font-semibold text-[#0F172A] mt-0.5 inline-flex items-center gap-2">
                         <UserCheck className="w-4 h-4 text-[#047857]" aria-hidden="true" />
                         {mgr.name}
@@ -493,7 +494,7 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
                               <span>{prop.name}</span>
                             </span>
                             <span className="font-mono-num text-[#64748B]">
-                              {prop.id} · {prop.type}
+                              {formatShortId('PROP', prop.id)} · {prop.type}
                             </span>
                           </button>
                         ))}
