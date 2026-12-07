@@ -12,7 +12,7 @@ import { BRAND } from '../../config/brand';
 import { formatShortId } from '../../i18n';
 import { SubPropertyRecord, SubPropertyType } from '../../mock/types';
 import { SubPropertyFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { createServiceRecord, createUnit, getPortfolio, updateServiceRecord, updateUnit as updateUnitApi } from '../../services/backendApi';
+import { createServiceRecord, createUnit, refreshPortfolio, updateServiceRecord, updateUnit as updateUnitApi } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input, Select } from '../primitives/Input';
@@ -206,7 +206,7 @@ export function SubPropertyFormPanel({
         }
       }
 
-      hydratePortfolio(await getPortfolio());
+      refreshPortfolio(hydratePortfolio);
       onSaved({ ...payload, id: saved.id }, Boolean(editingUnit));
     } catch (error) {
       setError(error instanceof Error ? error.message : `Unable to save ${labelSingular.toLowerCase()}`);
