@@ -16,7 +16,7 @@ import { formatShortId } from '../../i18n';
 import { resolvePropertyImageSrc } from '../../config/media';
 import { PropertyRecord, PropertyType, Role } from '../../mock/types';
 import { PropertyFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { createProperty, getPortfolio, updateProperty as updatePropertyApi, uploadPropertyImage } from '../../services/backendApi';
+import { createProperty, refreshPortfolio, updateProperty as updatePropertyApi, uploadPropertyImage } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input, Select } from '../primitives/Input';
@@ -173,7 +173,7 @@ export function PropertiesPage({
       const saved = editingProperty
         ? await updatePropertyApi(editingProperty.id, payload)
         : await createProperty(payload);
-      hydratePortfolio(await getPortfolio());
+      refreshPortfolio(hydratePortfolio);
       onToast(editingProperty ? 'Property updated' : 'Property registered', `${saved.id} · ${saved.name} saved under ${BRAND.name}.`, 'success');
       setFormOpen(false);
       setEditingProperty(null);
