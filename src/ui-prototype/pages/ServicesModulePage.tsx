@@ -25,7 +25,7 @@ import {
   ServiceModuleKey,
   UserRecord,
 } from '../../mock/types';
-import { createServiceRecord, getPortfolio, runRentReminders, updateServiceRecord } from '../../services/backendApi';
+import { createServiceRecord, refreshPortfolio, runRentReminders, updateServiceRecord } from '../../services/backendApi';
 import { useJasujaStore } from '../../state/JasujaStore';
 import { readFileAsDataUrl } from '../../utils/documentHelpers';
 import { AgreementPdfModal } from '../primitives/AgreementPdfModal';
@@ -272,7 +272,7 @@ export function ServicesModulePage({
     setSendingReminders(true);
     try {
       const result = await runRentReminders();
-      hydratePortfolio(await getPortfolio());
+      refreshPortfolio(hydratePortfolio);
       onToast(
         'Monthly rent reminders checked',
         result.createdCount > 0
@@ -381,7 +381,7 @@ export function ServicesModulePage({
             },
           },
         });
-        hydratePortfolio(await getPortfolio());
+        refreshPortfolio(hydratePortfolio);
         onToast('Parking bay saved', `${slotCode} registered under ${propertyName(formPropId)}.`, 'success');
       } catch (err) {
         return setFormError(err instanceof Error ? err.message : 'Unable to save parking bay');
@@ -1603,7 +1603,7 @@ export function ServicesModulePage({
                                       },
                                     },
                                   });
-                                  hydratePortfolio(await getPortfolio());
+                                  refreshPortfolio(hydratePortfolio);
                                   onToast(
                                     nextUnitId ? 'Parking allocated' : 'Parking unallocated',
                                     nextUnitId
