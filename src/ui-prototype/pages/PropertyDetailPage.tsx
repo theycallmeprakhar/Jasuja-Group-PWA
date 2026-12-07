@@ -26,7 +26,7 @@ import { resolvePropertyImageSrc } from '../../config/media';
 import { deriveBuildingScene } from '../../mock/data';
 import { FloorRecord, Role, ServiceModuleKey } from '../../mock/types';
 import { FloorFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { createFloor, getPortfolio, updateFloor as updateFloorApi } from '../../services/backendApi';
+import { createFloor, refreshPortfolio, updateFloor as updateFloorApi } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input } from '../primitives/Input';
@@ -177,7 +177,7 @@ export function PropertyDetailPage({
       const saved = editingFloor
         ? await updateFloorApi(editingFloor.id, floorForm)
         : await createFloor(floorForm);
-      hydratePortfolio(await getPortfolio());
+      refreshPortfolio(hydratePortfolio);
       onToast(editingFloor ? 'Floor updated' : 'Floor registered', `${saved.id} · ${saved.floorName} saved in ${property.name}.`, 'success');
       setFloorFormOpen(false);
       setEditingFloor(null);
