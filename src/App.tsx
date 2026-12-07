@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { BRAND } from './config/brand';
 import { CompliancePageSlug } from './config/compliancePages';
 import { ServiceModuleKey, UserRecord, WorkspaceScreen } from './mock/types';
@@ -11,25 +11,41 @@ import { authClient } from './services/authClient';
 import { actorToUser, getPortfolio, type PortfolioResponse } from './services/backendApi';
 import { JasujaStoreProvider, useJasujaStore } from './state/JasujaStore';
 import { LoginView } from './ui-prototype/auth/LoginView';
-import { BuilderDashboard } from './ui-prototype/dashboards/BuilderDashboard';
-import { ManagerDashboard } from './ui-prototype/dashboards/ManagerDashboard';
-import { StaffDashboard } from './ui-prototype/dashboards/StaffDashboard';
-import { TenantDashboard } from './ui-prototype/dashboards/TenantDashboard';
 import { LandingView } from './ui-prototype/landing/LandingView';
 import { LegalComplianceView } from './ui-prototype/landing/LegalComplianceView';
 import { AppShell, BreadcrumbItem } from './ui-prototype/layout/AppShell';
-import { FloorDetailPage } from './ui-prototype/pages/FloorDetailPage';
-import { LandRegistrationPage } from './ui-prototype/pages/LandRegistrationPage';
-import { PaymentVerificationsPage } from './ui-prototype/pages/PaymentVerificationsPage';
-import { PropertiesPage } from './ui-prototype/pages/PropertiesPage';
-import { PropertyDetailPage } from './ui-prototype/pages/PropertyDetailPage';
-import { PropertyManagersPage } from './ui-prototype/pages/PropertyManagersPage';
-import { ServicesModulePage } from './ui-prototype/pages/ServicesModulePage';
-import { SubPropertyRegistrationPage } from './ui-prototype/pages/SubPropertyRegistrationPage';
-import { SupportTicketsPage } from './ui-prototype/pages/SupportTicketsPage';
-import { TenantsShopkeepersPage } from './ui-prototype/pages/TenantsShopkeepersPage';
 import { ToastMessage, ToastStack } from './ui-prototype/primitives/Toast';
 import { OfflineIndicator } from './ui-prototype/pwa/OfflineIndicator';
+
+const BuilderDashboard = lazy(() => import('./ui-prototype/dashboards/BuilderDashboard').then((module) => ({ default: module.BuilderDashboard })));
+const ManagerDashboard = lazy(() => import('./ui-prototype/dashboards/ManagerDashboard').then((module) => ({ default: module.ManagerDashboard })));
+const StaffDashboard = lazy(() => import('./ui-prototype/dashboards/StaffDashboard').then((module) => ({ default: module.StaffDashboard })));
+const TenantDashboard = lazy(() => import('./ui-prototype/dashboards/TenantDashboard').then((module) => ({ default: module.TenantDashboard })));
+const FloorDetailPage = lazy(() => import('./ui-prototype/pages/FloorDetailPage').then((module) => ({ default: module.FloorDetailPage })));
+const LandRegistrationPage = lazy(() => import('./ui-prototype/pages/LandRegistrationPage').then((module) => ({ default: module.LandRegistrationPage })));
+const PaymentVerificationsPage = lazy(() => import('./ui-prototype/pages/PaymentVerificationsPage').then((module) => ({ default: module.PaymentVerificationsPage })));
+const PropertiesPage = lazy(() => import('./ui-prototype/pages/PropertiesPage').then((module) => ({ default: module.PropertiesPage })));
+const PropertyDetailPage = lazy(() => import('./ui-prototype/pages/PropertyDetailPage').then((module) => ({ default: module.PropertyDetailPage })));
+const PropertyManagersPage = lazy(() => import('./ui-prototype/pages/PropertyManagersPage').then((module) => ({ default: module.PropertyManagersPage })));
+const ServicesModulePage = lazy(() => import('./ui-prototype/pages/ServicesModulePage').then((module) => ({ default: module.ServicesModulePage })));
+const SubPropertyRegistrationPage = lazy(() => import('./ui-prototype/pages/SubPropertyRegistrationPage').then((module) => ({ default: module.SubPropertyRegistrationPage })));
+const SupportTicketsPage = lazy(() => import('./ui-prototype/pages/SupportTicketsPage').then((module) => ({ default: module.SupportTicketsPage })));
+const TenantsShopkeepersPage = lazy(() => import('./ui-prototype/pages/TenantsShopkeepersPage').then((module) => ({ default: module.TenantsShopkeepersPage })));
+
+function WorkspacePageLoader() {
+  return (
+    <div className="space-y-4 animate-pulse" role="status" aria-label="Loading page">
+      <div className="h-8 w-56 rounded-lg bg-slate-200" />
+      <div className="grid gap-4 md:grid-cols-3">
+        <div className="h-28 rounded-2xl bg-slate-100" />
+        <div className="h-28 rounded-2xl bg-slate-100" />
+        <div className="h-28 rounded-2xl bg-slate-100" />
+      </div>
+      <div className="h-72 rounded-2xl bg-slate-100" />
+      <span className="sr-only">Loading workspace page</span>
+    </div>
+  );
+}
 
 type AppRoute = 'landing' | 'legal' | 'login' | 'workspace';
 
@@ -541,6 +557,7 @@ function JasujaAppShell() {
             applyLocation({ route: 'login', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null }, 'replace');
           }}
         >
+          <Suspense fallback={<WorkspacePageLoader />}>
           {screen === 'dashboard' && activeUser.role === 'builder' && (
             <BuilderDashboard
               onNavigate={handleNavigate}
@@ -680,6 +697,7 @@ function JasujaAppShell() {
               onToast={pushToast}
             />
           )}
+          </Suspense>
         </AppShell>
       )}
 

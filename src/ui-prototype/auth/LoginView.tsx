@@ -57,10 +57,9 @@ export function LoginView({ onAuthenticated, onBackLanding }: LoginViewProps) {
       } else {
         const result = await authClient.signIn.email({ email: email.trim(), password });
         if (result.error) throw new Error(result.error.message || 'Invalid email or password');
-        const session = await authClient.getSession();
-        if (!session.data?.user) throw new Error('Unable to load your session');
+        if (!result.data?.user) throw new Error('Unable to load your session');
         try {
-          await finishAuthentication({ name: session.data.user.name, email: session.data.user.email });
+          await finishAuthentication({ name: result.data.user.name, email: result.data.user.email });
         } catch (error) {
           if (error instanceof Error && error.message.includes('No active organization membership')) {
             throw new Error('Your account is not linked to a flat or shop unit yet. Please contact your Builder or Property Manager.');

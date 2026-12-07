@@ -76,12 +76,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   const body = (await response.json().catch(() => ({}))) as T & ApiErrorBody;
-  if (!response.ok) throw new Error(body.error || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const error = new Error(body.error || `Request failed (${response.status})`);
+    Object.assign(error, { status: response.status });
+    throw error;
+  }
   return body;
 }
 
-export function getPortfolio() {
-  return request<PortfolioResponse>('/api/v1/portfolio');
+export async function getPortfolio() {
+  try {
+    return await request<PortfolioResponse>('/api/v1/portfolio');
+  } catch (error) {
+    // A newly issued session cookie can occasionally trail the sign-in response
+    // by one request on a cold serverless instance. Retry that boundary once.
+    if ((error as Error & { status?: number }).status !== 401) throw error;
+    await new Promise((resolve) => window.setTimeout(resolve, 300));
+    return request<PortfolioResponse>('/api/v1/portfolio');
+  }
 }
 
 let pendingPortfolioRefresh: Promise<PortfolioResponse> | null = null;
