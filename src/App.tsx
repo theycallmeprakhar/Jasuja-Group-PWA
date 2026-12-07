@@ -33,6 +33,62 @@ import { OfflineIndicator } from './ui-prototype/pwa/OfflineIndicator';
 
 type AppRoute = 'landing' | 'legal' | 'login' | 'workspace';
 
+type LocationState = {
+  route: AppRoute;
+  screen: WorkspaceScreen;
+  legalSlug: CompliancePageSlug;
+  propertyId: string | null;
+  floorId: string | null;
+};
+
+const SCREEN_PATHS: Partial<Record<WorkspaceScreen, string>> = {
+  dashboard: '/app/dashboard',
+  properties: '/app/properties',
+  'land-registration': '/app/land',
+  'flat-registration': '/app/units/flats',
+  'shop-registration': '/app/units/shops',
+  'property-managers': '/app/managers',
+  'tenants-shopkeepers': '/app/occupants',
+  'payment-verifications': '/app/payments',
+  'support-tickets': '/app/tickets',
+};
+
+const PATH_SCREENS = new Map(
+  Object.entries(SCREEN_PATHS).map(([screen, path]) => [path, screen as WorkspaceScreen]),
+);
+
+const LEGAL_SLUGS = new Set<CompliancePageSlug>([
+  'dpdp-act', 'privacy-policy', 'maharera-disclosure', 'terms-of-use',
+  'grievance-redressal', 'cookie-notice', 'disclaimer',
+]);
+
+function parseLocation(pathname = window.location.pathname): LocationState {
+  if (pathname === '/login') return { route: 'login', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null };
+  const legalMatch = pathname.match(/^\/legal\/([^/]+)$/);
+  if (legalMatch && LEGAL_SLUGS.has(legalMatch[1] as CompliancePageSlug)) {
+    return { route: 'legal', screen: 'dashboard', legalSlug: legalMatch[1] as CompliancePageSlug, propertyId: null, floorId: null };
+  }
+  const floorMatch = pathname.match(/^\/app\/properties\/([^/]+)\/floors\/([^/]+)$/);
+  if (floorMatch) return { route: 'workspace', screen: 'floor-detail', legalSlug: 'dpdp-act', propertyId: decodeURIComponent(floorMatch[1]), floorId: decodeURIComponent(floorMatch[2]) };
+  const propertyMatch = pathname.match(/^\/app\/properties\/([^/]+)$/);
+  if (propertyMatch) return { route: 'workspace', screen: 'property-detail', legalSlug: 'dpdp-act', propertyId: decodeURIComponent(propertyMatch[1]), floorId: null };
+  const serviceMatch = pathname.match(/^\/app\/services\/([^/]+)$/);
+  if (serviceMatch && serviceMatch[1] in SERVICE_SCREEN_MAP) {
+    return { route: 'workspace', screen: SERVICE_SCREEN_MAP[serviceMatch[1] as ServiceModuleKey], legalSlug: 'dpdp-act', propertyId: null, floorId: null };
+  }
+  const screen = PATH_SCREENS.get(pathname);
+  if (screen) return { route: 'workspace', screen, legalSlug: 'dpdp-act', propertyId: null, floorId: null };
+  return { route: 'landing', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null };
+}
+
+function workspacePath(screen: WorkspaceScreen, propertyId?: string | null, floorId?: string | null) {
+  if (screen === 'property-detail' && propertyId) return `/app/properties/${encodeURIComponent(propertyId)}`;
+  if (screen === 'floor-detail' && propertyId && floorId) return `/app/properties/${encodeURIComponent(propertyId)}/floors/${encodeURIComponent(floorId)}`;
+  const service = SCREEN_TO_SERVICE_MAP[screen];
+  if (service) return `/app/services/${service}`;
+  return SCREEN_PATHS[screen] ?? '/app/dashboard';
+}
+
 const BUILDER_ONLY_SCREENS: WorkspaceScreen[] = [
   'land-registration',
   'flat-registration',
@@ -81,20 +137,43 @@ const SERVICE_LABELS: Record<ServiceModuleKey, string> = {
 function JasujaAppShell() {
   const { users, properties, floors, services, hydratePortfolio, getAssignedPropertyIdsForManager } = useJasujaStore();
 
-  const [route, setRoute] = useState<AppRoute>('landing');
-  const [activeLegalSlug, setActiveLegalSlug] = useState<CompliancePageSlug>('dpdp-act');
+  const initialLocation = useMemo(() => parseLocation(), []);
+  const [route, setRoute] = useState<AppRoute>(initialLocation.route);
+  const [activeLegalSlug, setActiveLegalSlug] = useState<CompliancePageSlug>(initialLocation.legalSlug);
   const [activeUserId, setActiveUserId] = useState<string>(users[0].id);
   const [authenticatedUser, setAuthenticatedUser] = useState<UserRecord | null>(null);
-  const [screen, setScreen] = useState<WorkspaceScreen>('dashboard');
-  const [activePropertyId, setActivePropertyId] = useState<string | null>(null);
-  const [activeFloorId, setActiveFloorId] = useState<string | null>(null);
+  const [screen, setScreen] = useState<WorkspaceScreen>(initialLocation.screen);
+  const [activePropertyId, setActivePropertyId] = useState<string | null>(initialLocation.propertyId);
+  const [activeFloorId, setActiveFloorId] = useState<string | null>(initialLocation.floorId);
   const [propertyFilter, setPropertyFilter] = useState<string>('all');
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  const handleOpenLegalPage = useCallback((slug: CompliancePageSlug) => {
-    setActiveLegalSlug(slug);
-    setRoute('legal');
+  const applyLocation = useCallback((location: LocationState, historyMode: 'push' | 'replace' | 'none' = 'push') => {
+    setRoute(location.route);
+    setScreen(location.screen);
+    setActiveLegalSlug(location.legalSlug);
+    setActivePropertyId(location.propertyId);
+    setActiveFloorId(location.floorId);
+    const path = location.route === 'landing'
+      ? '/'
+      : location.route === 'login'
+        ? '/login'
+        : location.route === 'legal'
+          ? `/legal/${location.legalSlug}`
+          : workspacePath(location.screen, location.propertyId, location.floorId);
+    if (historyMode === 'push' && window.location.pathname !== path) window.history.pushState(null, '', path);
+    if (historyMode === 'replace' && window.location.pathname !== path) window.history.replaceState(null, '', path);
   }, []);
+
+  useEffect(() => {
+    const onPopState = () => applyLocation(parseLocation(), 'none');
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [applyLocation]);
+
+  const handleOpenLegalPage = useCallback((slug: CompliancePageSlug) => {
+    applyLocation({ route: 'legal', screen: 'dashboard', legalSlug: slug, propertyId: null, floorId: null });
+  }, [applyLocation]);
 
   const activeUser = useMemo(
     () => authenticatedUser ?? users.find((u) => u.id === activeUserId) ?? users[0],
@@ -167,7 +246,7 @@ function JasujaAppShell() {
     if (activeUser.role !== 'builder') {
       // Block Builder-only screens for Manager, Tenant, and Staff
       if (BUILDER_ONLY_SCREENS.includes(screen)) {
-        setScreen('dashboard');
+        applyLocation({ route: 'workspace', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null }, 'replace');
         pushToast(
           'Access restricted',
           'Master registration and administration pages are available to Builder — Super Admin only.',
@@ -185,7 +264,7 @@ function JasujaAppShell() {
           ADMIN_OR_MANAGER_SCREENS.includes(screen) ||
           (activeUser.role === 'staff' && screen === 'support-tickets'))
       ) {
-        setScreen('dashboard');
+        applyLocation({ route: 'workspace', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null }, 'replace');
         return;
       }
 
@@ -196,9 +275,7 @@ function JasujaAppShell() {
         activePropertyId &&
         !visiblePropertySet.has(activePropertyId)
       ) {
-        setScreen('properties');
-        setActivePropertyId(null);
-        setActiveFloorId(null);
+        applyLocation({ route: 'workspace', screen: 'properties', legalSlug: 'dpdp-act', propertyId: null, floorId: null }, 'replace');
         pushToast(
           'Property outside assigned scope',
           'You can only access properties assigned to your Property Manager account.',
@@ -222,16 +299,14 @@ function JasujaAppShell() {
     visiblePropertyIds,
     propertyFilter,
     pushToast,
+    applyLocation,
   ]);
 
   const handleSelectUser = useCallback(
     (userId: string) => {
       const target = users.find((u) => u.id === userId) ?? users[0];
       setActiveUserId(target.id);
-      setRoute('workspace');
-      setScreen('dashboard');
-      setActivePropertyId(null);
-      setActiveFloorId(null);
+      applyLocation({ route: 'workspace', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null });
       if (target.role === 'manager' && target.managerId) {
         const assigned = getAssignedPropertyIdsForManager(target.managerId);
         setPropertyFilter(assigned.length === 1 ? assigned[0] : 'all');
@@ -241,24 +316,33 @@ function JasujaAppShell() {
         setPropertyFilter('all');
       }
     },
-    [users, getAssignedPropertyIdsForManager]
+    [users, getAssignedPropertyIdsForManager, applyLocation]
   );
 
   const handleAuthenticated = useCallback((user: UserRecord, portfolio: PortfolioResponse) => {
     hydratePortfolio(portfolio);
     setAuthenticatedUser(user);
     setActiveUserId(user.id);
-    setRoute('workspace');
-    setScreen('dashboard');
-    setActivePropertyId(null);
-    setActiveFloorId(null);
     setPropertyFilter('all');
-  }, [hydratePortfolio]);
+    const requested = parseLocation();
+    applyLocation(
+      requested.route === 'workspace'
+        ? requested
+        : { route: 'workspace', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null },
+      'replace',
+    );
+  }, [hydratePortfolio, applyLocation]);
 
   useEffect(() => {
     let cancelled = false;
     void authClient.getSession().then(async (session) => {
-      if (!session.data?.user || cancelled) return;
+      if (cancelled) return;
+      if (!session.data?.user) {
+        if (parseLocation().route === 'workspace') {
+          applyLocation({ route: 'login', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null }, 'replace');
+        }
+        return;
+      }
       try {
         const portfolio = await getPortfolio();
         if (!cancelled) {
@@ -272,7 +356,7 @@ function JasujaAppShell() {
       }
     });
     return () => { cancelled = true; };
-  }, [handleAuthenticated]);
+  }, [handleAuthenticated, applyLocation]);
 
   const handleNavigate = useCallback(
     (nextScreen: WorkspaceScreen) => {
@@ -296,13 +380,9 @@ function JasujaAppShell() {
         );
         return;
       }
-      setScreen(nextScreen);
-      if (nextScreen !== 'property-detail' && nextScreen !== 'floor-detail') {
-        setActivePropertyId(null);
-        setActiveFloorId(null);
-      }
+      applyLocation({ route: 'workspace', screen: nextScreen, legalSlug: 'dpdp-act', propertyId: null, floorId: null });
     },
-    [activeUser.role, pushToast]
+    [activeUser.role, pushToast, applyLocation]
   );
 
   const handleOpenProperty = useCallback(
@@ -311,11 +391,9 @@ function JasujaAppShell() {
         pushToast('Access restricted', 'This property is not assigned to your account.', 'warning');
         return;
       }
-      setActivePropertyId(propertyId);
-      setActiveFloorId(null);
-      setScreen('property-detail');
+      applyLocation({ route: 'workspace', screen: 'property-detail', legalSlug: 'dpdp-act', propertyId, floorId: null });
     },
-    [activeUser.role, visiblePropertySet, pushToast]
+    [activeUser.role, visiblePropertySet, pushToast, applyLocation]
   );
 
   const handleOpenFloor = useCallback(
@@ -324,19 +402,17 @@ function JasujaAppShell() {
         pushToast('Access restricted', 'This property is not assigned to your account.', 'warning');
         return;
       }
-      setActivePropertyId(propertyId);
-      setActiveFloorId(floorId);
-      setScreen('floor-detail');
+      applyLocation({ route: 'workspace', screen: 'floor-detail', legalSlug: 'dpdp-act', propertyId, floorId });
     },
-    [activeUser.role, visiblePropertySet, pushToast]
+    [activeUser.role, visiblePropertySet, pushToast, applyLocation]
   );
 
   const handleOpenService = useCallback((service: ServiceModuleKey, propertyId?: string) => {
     if (propertyId) {
       setPropertyFilter(propertyId);
     }
-    setScreen(SERVICE_SCREEN_MAP[service]);
-  }, []);
+    applyLocation({ route: 'workspace', screen: SERVICE_SCREEN_MAP[service], legalSlug: 'dpdp-act', propertyId: null, floorId: null });
+  }, [applyLocation]);
 
   // Build Contextual Breadcrumbs
   const breadcrumbs = useMemo<BreadcrumbItem[]>(() => {
@@ -423,8 +499,8 @@ function JasujaAppShell() {
     <>
       {route === 'landing' && (
         <LandingView
-          onGoLogin={() => setRoute('login')}
-          onQuickEnterBuilder={() => setRoute('login')}
+          onGoLogin={() => applyLocation({ route: 'login', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null })}
+          onQuickEnterBuilder={() => applyLocation({ route: 'login', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null })}
           onOpenLegalPage={handleOpenLegalPage}
         />
       )}
@@ -432,19 +508,19 @@ function JasujaAppShell() {
       {route === 'legal' && (
         <LegalComplianceView
           activeSlug={activeLegalSlug}
-          onSelectSlug={setActiveLegalSlug}
+          onSelectSlug={handleOpenLegalPage}
           onBackLanding={() => {
-            setRoute('landing');
+            applyLocation({ route: 'landing', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null });
             window.scrollTo({ top: 0, behavior: 'auto' });
           }}
-          onGoLogin={() => setRoute('login')}
+          onGoLogin={() => applyLocation({ route: 'login', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null })}
         />
       )}
 
       {route === 'login' && (
         <LoginView
           onAuthenticated={handleAuthenticated}
-          onBackLanding={() => setRoute('landing')}
+          onBackLanding={() => applyLocation({ route: 'landing', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null })}
         />
       )}
 
@@ -462,10 +538,7 @@ function JasujaAppShell() {
           onSignOut={() => {
             void authClient.signOut();
             setAuthenticatedUser(null);
-            setRoute('login');
-            setScreen('dashboard');
-            setActivePropertyId(null);
-            setActiveFloorId(null);
+            applyLocation({ route: 'login', screen: 'dashboard', legalSlug: 'dpdp-act', propertyId: null, floorId: null }, 'replace');
           }}
         >
           {screen === 'dashboard' && activeUser.role === 'builder' && (
