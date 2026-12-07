@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
 import { OccupantRecord, OccupantType, RentAgreementRecord, UserRecord } from '../../mock/types';
-import { createOccupancy, deleteOccupancy, getPortfolio, updateOccupancy } from '../../services/backendApi';
+import { createOccupancy, createServiceRecord, deleteOccupancy, getPortfolio, updateOccupancy } from '../../services/backendApi';
 import { useJasujaStore } from '../../state/JasujaStore';
 import { readFileAsDataUrl } from '../../utils/documentHelpers';
 import { AgreementPdfModal } from '../primitives/AgreementPdfModal';
@@ -247,6 +247,33 @@ export function TenantsShopkeepersPage({
         await updateOccupancy(editingOccupant.id, payload);
       } else {
         await createOccupancy(payload);
+      }
+      if (pdfFileMeta) {
+        await createServiceRecord({
+          propertyId: selectedPropertyId,
+          unitId: effectiveUnitId,
+          module: 'rent-agreement',
+          status: 'Active',
+          title: `${displayName} · Rent Agreement`,
+          amountPaise: Math.round(Number(monthlyRent) * 100),
+          effectiveAt: new Date().toISOString(),
+          data: {
+            record: {
+              id: editingOccupant?.agreementId ?? `AGR-${Date.now()}`,
+              propertyId: selectedPropertyId,
+              subPropertyId: effectiveUnitId,
+              occupantName: displayName,
+              monthlyRent: Number(monthlyRent),
+              securityDeposit: Number(securityDeposit),
+              startDate,
+              endDate,
+              status: 'Active',
+              agreementPdfName: pdfFileMeta.name,
+              agreementPdfSizeKb: pdfFileMeta.sizeKb,
+              agreementPdfUrl: pdfFileMeta.url,
+            },
+          },
+        });
       }
       hydratePortfolio(await getPortfolio());
       setFeedback({

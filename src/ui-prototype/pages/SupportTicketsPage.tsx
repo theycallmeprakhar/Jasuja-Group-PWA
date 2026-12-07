@@ -69,6 +69,7 @@ export function SupportTicketsPage({
     createSupportTicket,
     replyToSupportTicket,
     updateSupportTicketStatus,
+    markTicketViewed,
   } = useJasujaStore();
 
   const isTenant = activeUser.role === 'tenant';
@@ -169,8 +170,11 @@ export function SupportTicketsPage({
   );
 
   useEffect(() => {
+    if (selectedTicket?.id) {
+      markTicketViewed(selectedTicket.id);
+    }
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [selectedTicket?.id, selectedTicket?.messages.length]);
+  }, [selectedTicket?.id, selectedTicket?.messages.length, markTicketViewed]);
 
   const counts = useMemo(
     () => ({

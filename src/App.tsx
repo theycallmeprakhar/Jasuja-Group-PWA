@@ -151,7 +151,7 @@ const SERVICE_LABELS: Record<ServiceModuleKey, string> = {
 };
 
 function JasujaAppShell() {
-  const { users, properties, floors, services, hydratePortfolio, getAssignedPropertyIdsForManager } = useJasujaStore();
+  const { users, properties, floors, services, viewedTicketIds, hydratePortfolio, getAssignedPropertyIdsForManager } = useJasujaStore();
 
   const initialLocation = useMemo(() => parseLocation(), []);
   const [route, setRoute] = useState<AppRoute>(initialLocation.route);
@@ -224,13 +224,17 @@ function JasujaAppShell() {
   const scopedOpenTicketsCount = useMemo(() => {
     if (activeUser.role === 'builder' || activeUser.role === 'manager') {
       return services.supportTickets.filter(
-        (t) => t.status === 'Open' && visiblePropertySet.has(t.propertyId)
+        (t) =>
+          t.status === 'Open' &&
+          visiblePropertySet.has(t.propertyId) &&
+          !viewedTicketIds.has(t.id)
       ).length;
     }
     if (activeUser.role === 'tenant') {
       return services.supportTickets.filter(
         (t) =>
           t.status === 'Replied' &&
+          !viewedTicketIds.has(t.id) &&
           (t.raisedByUserId === activeUser.id ||
             (activeUser.tenantUnitId && t.subPropertyId === activeUser.tenantUnitId))
       ).length;
@@ -242,6 +246,7 @@ function JasujaAppShell() {
     activeUser.tenantUnitId,
     services.supportTickets,
     visiblePropertySet,
+    viewedTicketIds,
   ]);
 
   const pushToast = useCallback(

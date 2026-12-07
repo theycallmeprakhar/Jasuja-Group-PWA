@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import type { NotificationRecord, PendingUserRecord, PortfolioResponse } from '../services/backendApi';
-import { createServiceRecord, createTicket, replyToTicket, reviewPayment, setTicketStatus, submitPayment } from '../services/backendApi';
+import { createServiceRecord, createTicket, refreshPortfolio, replyToTicket, reviewPayment, setTicketStatus, submitPayment } from '../services/backendApi';
 import {
   BUILDER_SUPER_ADMIN_USER,
   INITIAL_FLOORS,
@@ -243,6 +243,8 @@ interface JasujaStoreContextValue {
     input: SupportTicketReplyInput
   ) => ActionResult<SupportTicketRecord>;
   updateSupportTicketStatus: (ticketId: string, status: SupportTicketStatus) => void;
+  viewedTicketIds: Set<string>;
+  markTicketViewed: (ticketId: string) => void;
 }
 
 const JasujaStoreContext = createContext<JasujaStoreContextValue | null>(null);
@@ -424,7 +426,17 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       if (!occupancy) continue;
       const leaseId = String(lease.id);
       const unitId = String(occupancy.unitId);
-      if (nextServices.rentAgreements.some((a) => a.id === leaseId || a.subPropertyId === unitId)) {
+      const existingIdx = nextServices.rentAgreements.findIndex(
+        (a) => a.id === leaseId || a.subPropertyId === unitId
+      );
+      if (existingIdx >= 0) {
+        const existing = nextServices.rentAgreements[existingIdx];
+        nextServices.rentAgreements[existingIdx] = {
+          ...existing,
+          id: existing.id || leaseId,
+          monthlyRent: existing.monthlyRent || Math.round(Number(lease.monthlyRentPaise ?? 0) / 100),
+          securityDeposit: existing.securityDeposit || Math.round(Number(lease.securityDepositPaise ?? 0) / 100),
+        };
         continue;
       }
       nextServices.rentAgreements.push({
@@ -476,7 +488,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         transactionId: String(row.transactionId),
         paymentDate: String(row.submittedAt).slice(0, 10),
         proofImageName: row.proofDocumentId ? 'Uploaded receipt' : 'Receipt not attached',
-        proofImageUrl: '',
+        proofImageUrl: row.proofDocumentId ? `/api/documents?id=${String(row.proofDocumentId)}` : '',
         status: row.status === 'approved' ? 'Approved' : row.status === 'rejected' ? 'Rejected' : 'Pending Verification',
         submittedAt: String(row.submittedAt),
         reviewedAt: row.reviewedAt ? String(row.reviewedAt) : undefined,
@@ -1548,19 +1560,34 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
 
   const attachRentAgreementPdf = useCallback(
     (agreementId: string, pdf: { name: string; sizeKb: number; url: string }) => {
+      let targetAgreement: RentAgreementRecord | null = null;
       setServices((prev) => ({
         ...prev,
-        rentAgreements: prev.rentAgreements.map((a) =>
-          a.id === agreementId
-            ? {
-                ...a,
-                agreementPdfName: pdf.name,
-                agreementPdfSizeKb: pdf.sizeKb,
-                agreementPdfUrl: pdf.url,
-              }
-            : a
-        ),
+        rentAgreements: prev.rentAgreements.map((a) => {
+          if (a.id !== agreementId) return a;
+          const updated: RentAgreementRecord = {
+            ...a,
+            agreementPdfName: pdf.name,
+            agreementPdfSizeKb: pdf.sizeKb,
+            agreementPdfUrl: pdf.url,
+          };
+          targetAgreement = updated;
+          return updated;
+        }),
       }));
+      if (targetAgreement) {
+        const rec = targetAgreement as RentAgreementRecord;
+        void createServiceRecord({
+          propertyId: rec.propertyId,
+          unitId: rec.subPropertyId,
+          module: 'rent-agreement',
+          status: rec.status,
+          title: `${rec.occupantName} · Rent Agreement`,
+          amountPaise: Math.round(rec.monthlyRent * 100),
+          effectiveAt: new Date().toISOString(),
+          data: { record: rec },
+        }).catch((error) => console.error('rent_agreement_pdf_persist_error', error));
+      }
     },
     []
   );
@@ -1816,6 +1843,29 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
     [services.supportTickets]
   );
 
+  const [viewedTicketIds, setViewedTicketIds] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem('jasuja_viewed_tickets');
+      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+
+  const markTicketViewed = useCallback((ticketId: string) => {
+    setViewedTicketIds((prev) => {
+      if (prev.has(ticketId)) return prev;
+      const next = new Set(prev);
+      next.add(ticketId);
+      try {
+        localStorage.setItem('jasuja_viewed_tickets', JSON.stringify(Array.from(next)));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   const updateSupportTicketStatus = useCallback(
     (ticketId: string, status: SupportTicketStatus) => {
       const nowStamp = new Intl.DateTimeFormat('en-IN', {
@@ -1830,10 +1880,12 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       }));
       if (/^[0-9a-f-]{36}$/i.test(ticketId)) {
         const apiStatus = status === 'Open' ? 'open' : status === 'Replied' ? 'replied' : status === 'Resolved' ? 'resolved' : 'closed';
-        void setTicketStatus(ticketId, apiStatus).catch((error) => console.error('ticket_status_error', error));
+        void setTicketStatus(ticketId, apiStatus)
+          .then(() => refreshPortfolio(hydratePortfolio))
+          .catch((error) => console.error('ticket_status_error', error));
       }
     },
-    []
+    [hydratePortfolio]
   );
 
   const value = useMemo<JasujaStoreContextValue>(
@@ -1887,6 +1939,8 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       createSupportTicket,
       replyToSupportTicket,
       updateSupportTicketStatus,
+      viewedTicketIds,
+      markTicketViewed,
     }),
     [
       users,
@@ -1937,6 +1991,8 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       createSupportTicket,
       replyToSupportTicket,
       updateSupportTicketStatus,
+      viewedTicketIds,
+      markTicketViewed,
     ]
   );
 

@@ -939,48 +939,6 @@ export function BuilderDashboard({
         </Card>
       </div>
 
-      {/* Eight Approved Property Services Directory */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              Property Services Directory
-            </h2>
-            <p className="text-xs text-[#64748B] mt-0.5">
-              Direct operational access across all eight centralized {BRAND.name} service modules.
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={<Users className="w-3.5 h-3.5" />}
-            onClick={() => onNavigate('property-managers')}
-          >
-            Assign Managers
-          </Button>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {SERVICE_DIRECTORY.map((svc) => (
-            <Card
-              key={svc.key}
-              padding="sm"
-              onClick={() => onOpenService(svc.key, 'all')}
-              className="hover:border-[#047857]"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="p-2 rounded-[10px] bg-[#ECFDF5]">{svc.icon}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#94A3B8]" aria-hidden="true" />
-              </div>
-              <p className="font-display text-sm font-semibold text-[#0F172A] mt-2.5">
-                {svc.label}
-              </p>
-              <p className="text-[11px] text-[#64748B] mt-0.5">{svc.desc}</p>
-            </Card>
-          ))}
-        </div>
-      </section>
-
       {/* Executive Summary PDF Print Report Modal */}
       <PdfReportModal
         open={pdfModalOpen}

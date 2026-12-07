@@ -1194,71 +1194,168 @@ export function ServicesModulePage({
           {filteredRentAgreements.length === 0 ? (
             <EmptyServiceState label="No rent agreement records found for this selection." />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium text-[#475569]">
-                    <th className="py-3 px-4">Agreement ID</th>
-                    <th className="py-3 px-4">Property</th>
-                    <th className="py-3 px-4">Flat / Shop</th>
-                    <th className="py-3 px-4">Occupant</th>
-                    <th className="py-3 px-4 text-right">Monthly Rent</th>
-                    <th className="py-3 px-4 text-right">Deposit</th>
-                    <th className="py-3 px-4">Term</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Agreement PDF</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8F0]">
-                  {filteredRentAgreements.map((r) => (
-                    <tr key={r.id} className="hover:bg-[#F8FAFC]">
-                      <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
-                        {formatShortId('AGR', r.id)}
-                      </td>
-                      <td className="py-3 px-4 font-medium text-[#0F172A]">
-                        {propertyName(r.propertyId)}
-                      </td>
-                      <td className="py-3 px-4 text-[#334155]">
-                        {subPropertyLabel(r.subPropertyId)}
-                      </td>
-                      <td className="py-3 px-4 text-[#0F172A]">{r.occupantName}</td>
-                      <td className="py-3 px-4 text-right font-mono-num font-medium">
-                        {formatINR(r.monthlyRent)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono-num text-[#475569]">
-                        {formatINR(r.securityDeposit)}
-                      </td>
-                      <td className="py-3 px-4 font-mono-num text-xs text-[#475569]">
-                        {formatDateIST(r.startDate)} – {formatDateIST(r.endDate)}
-                      </td>
-                      <td className="py-3 px-4">
-                        <Badge
-                          label={r.status}
-                          tone={
-                            r.status === 'Active'
-                              ? 'success'
-                              : r.status === 'Expiring Soon'
-                                ? 'warning'
-                                : 'neutral'
-                          }
-                          icon={r.status === 'Active' ? 'verified' : 'calendar'}
-                        />
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          leftIcon={<FileText className="w-3.5 h-3.5" />}
-                          onClick={() => setViewingAgreement(r)}
-                        >
-                          View PDF
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <>
+              {(() => {
+                const now = new Date();
+                const currentMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                const isPastDueDate = now.getDate() > 10;
+
+                const getRentStatus = (r: RentAgreementRecord) => {
+                  const unitPayments = services.paymentProofs.filter(
+                    (p) =>
+                      p.billType === 'rent' &&
+                      p.subPropertyId === r.subPropertyId &&
+                      (p.submittedAt?.startsWith(currentMonthPrefix) || true)
+                  );
+                  const approved = unitPayments
+                    .filter((p) => p.status === 'Approved')
+                    .reduce((sum, p) => sum + p.amount, 0);
+                  const pending = unitPayments
+                    .filter((p) => p.status === 'Pending Verification')
+                    .reduce((sum, p) => sum + p.amount, 0);
+
+                  if (r.monthlyRent > 0 && approved >= r.monthlyRent) {
+                    return { label: 'Paid', tone: 'success' as const, approved, pending };
+                  }
+                  if (approved > 0 && approved < r.monthlyRent) {
+                    return { label: 'Half / Partial Paid', tone: 'warning' as const, approved, pending };
+                  }
+                  if (pending > 0) {
+                    return { label: 'Pending Verification', tone: 'info' as const, approved, pending };
+                  }
+                  if (isPastDueDate) {
+                    return { label: 'Late Payment', tone: 'error' as const, approved, pending };
+                  }
+                  return { label: 'Due', tone: 'warning' as const, approved, pending };
+                };
+
+                const statuses = filteredRentAgreements.map((r) => ({ r, st: getRentStatus(r) }));
+                const paidCount = statuses.filter((x) => x.st.label === 'Paid').length;
+                const partialCount = statuses.filter((x) => x.st.label === 'Half / Partial Paid').length;
+                const dueCount = statuses.filter((x) => x.st.label === 'Due' || x.st.label === 'Pending Verification').length;
+                const lateCount = statuses.filter((x) => x.st.label === 'Late Payment').length;
+
+                return (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 border-b border-[#E2E8F0] bg-[#F8FAFC]">
+                      <div className="rounded-[10px] bg-white border border-[#E2E8F0] px-3 py-2">
+                        <p className="text-[11px] font-medium text-[#64748B]">Paid</p>
+                        <p className="font-mono-num text-lg font-semibold text-[#047857]">{paidCount}</p>
+                      </div>
+                      <div className="rounded-[10px] bg-white border border-[#E2E8F0] px-3 py-2">
+                        <p className="text-[11px] font-medium text-[#64748B]">Half / Partial Paid</p>
+                        <p className="font-mono-num text-lg font-semibold text-[#B45309]">{partialCount}</p>
+                      </div>
+                      <div className="rounded-[10px] bg-white border border-[#E2E8F0] px-3 py-2">
+                        <p className="text-[11px] font-medium text-[#64748B]">Due / Pending</p>
+                        <p className="font-mono-num text-lg font-semibold text-[#0F172A]">{dueCount}</p>
+                      </div>
+                      <div className="rounded-[10px] bg-white border border-[#E2E8F0] px-3 py-2">
+                        <p className="text-[11px] font-medium text-[#64748B]">Late Payment</p>
+                        <p className="font-mono-num text-lg font-semibold text-[#DC2626]">{lateCount}</p>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-sm">
+                        <thead>
+                          <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium text-[#475569]">
+                            <th className="py-3 px-4">Agreement ID</th>
+                            <th className="py-3 px-4">Property</th>
+                            <th className="py-3 px-4">Flat / Shop</th>
+                            <th className="py-3 px-4">Occupant</th>
+                            <th className="py-3 px-4 text-right">Monthly Rent</th>
+                            <th className="py-3 px-4 text-right">Deposit</th>
+                            <th className="py-3 px-4">Term</th>
+                            <th className="py-3 px-4">Lease</th>
+                            <th className="py-3 px-4">Rent Status</th>
+                            <th className="py-3 px-4 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E8F0]">
+                          {statuses.map(({ r, st }) => (
+                            <tr key={r.id} className="hover:bg-[#F8FAFC]">
+                              <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
+                                {formatShortId('AGR', r.id)}
+                              </td>
+                              <td className="py-3 px-4 font-medium text-[#0F172A]">
+                                {propertyName(r.propertyId)}
+                              </td>
+                              <td className="py-3 px-4 text-[#334155]">
+                                {subPropertyLabel(r.subPropertyId)}
+                              </td>
+                              <td className="py-3 px-4 text-[#0F172A]">{r.occupantName}</td>
+                              <td className="py-3 px-4 text-right font-mono-num font-medium">
+                                {formatINR(r.monthlyRent)}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono-num text-[#475569]">
+                                {formatINR(r.securityDeposit)}
+                              </td>
+                              <td className="py-3 px-4 font-mono-num text-xs text-[#475569]">
+                                {formatDateIST(r.startDate)} – {formatDateIST(r.endDate)}
+                              </td>
+                              <td className="py-3 px-4">
+                                <Badge
+                                  label={r.status}
+                                  tone={
+                                    r.status === 'Active'
+                                      ? 'success'
+                                      : r.status === 'Expiring Soon'
+                                        ? 'warning'
+                                        : 'neutral'
+                                  }
+                                  icon={r.status === 'Active' ? 'verified' : 'calendar'}
+                                />
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="space-y-0.5">
+                                  <Badge label={st.label} tone={st.tone} />
+                                  {st.label === 'Half / Partial Paid' && (
+                                    <p className="text-[11px] font-mono-num text-[#64748B]">
+                                      {formatINR(st.approved)} / {formatINR(r.monthlyRent)}
+                                    </p>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {isTenant && st.label !== 'Paid' && (
+                                    <Button
+                                      variant="primary"
+                                      size="sm"
+                                      onClick={() =>
+                                        setPaymentTarget({
+                                          billType: 'rent',
+                                          linkedRecordId: r.id,
+                                          propertyId: r.propertyId,
+                                          subPropertyId: r.subPropertyId,
+                                          billLabel: `Monthly Rent · ${subPropertyLabel(r.subPropertyId)}`,
+                                          amount: Math.max(1, r.monthlyRent - st.approved),
+                                        })
+                                      }
+                                    >
+                                      Pay Rent
+                                    </Button>
+                                  )}
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    leftIcon={<FileText className="w-3.5 h-3.5" />}
+                                    onClick={() => setViewingAgreement(r)}
+                                  >
+                                    View PDF
+                                  </Button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                );
+              })()}
+            </>
           )}
           </Card>
         </div>
