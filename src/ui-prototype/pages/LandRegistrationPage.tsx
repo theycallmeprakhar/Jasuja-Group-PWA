@@ -3,7 +3,7 @@ import { Building2, Edit3, LandPlot, MapPin, Plus, Search, X } from 'lucide-reac
 import { BRAND } from '../../config/brand';
 import { LandAssetRecord } from '../../mock/types';
 import { LandFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { createLandAsset, getPortfolio, updateLandAsset as updateLandAssetApi } from '../../services/backendApi';
+import { createLandAsset, refreshPortfolio, updateLandAsset as updateLandAssetApi } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input, Select } from '../primitives/Input';
@@ -87,7 +87,7 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
       const saved = editingLand
         ? await updateLandAssetApi(editingLand.id, form)
         : await createLandAsset(form);
-      hydratePortfolio(await getPortfolio());
+      refreshPortfolio(hydratePortfolio);
       onToast(editingLand ? 'Land asset updated' : 'Land asset registered', `${saved.id} · ${saved.name} saved under ${BRAND.name}.`, 'success');
       setFormOpen(false);
       setEditingLand(null);
