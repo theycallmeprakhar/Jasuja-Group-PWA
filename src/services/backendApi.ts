@@ -175,6 +175,22 @@ export async function uploadPropertyImage(file: File): Promise<string> {
   return compressImageToDataUrl(file);
 }
 
+export async function uploadDocument(file: File, purpose: string) {
+  const response = await fetch('/api/documents', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': file.type,
+      'x-file-name': file.name,
+      'x-document-purpose': purpose,
+    },
+    body: file,
+  });
+  const body = (await response.json().catch(() => ({}))) as { id?: string; error?: string };
+  if (!response.ok || !body.id) throw new Error(body.error || 'Unable to upload document');
+  return { id: body.id, url: `/api/documents?id=${body.id}` };
+}
+
 export type FloorPayload = {
   propertyId: string; floorNumber: number; floorName: string; floorSizeSqFt: number;
 };
