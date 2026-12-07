@@ -15,7 +15,7 @@ import { formatShortId } from '../../i18n';
 import { PendingUserRecord } from '../../services/backendApi';
 import { PropertyManagerRecord } from '../../mock/types';
 import { PropertyManagerFormInput, useJasujaStore } from '../../state/JasujaStore';
-import { getPortfolio, saveManager } from '../../services/backendApi';
+import { refreshPortfolio, saveManager } from '../../services/backendApi';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { Input } from '../primitives/Input';
@@ -140,7 +140,7 @@ export function PropertyManagersPage({ onOpenProperty, onToast }: PropertyManage
         propertyIds: form.assignedPropertyIds,
         ...(temporaryPassword.trim() ? { password: temporaryPassword.trim() } : {}),
       });
-      hydratePortfolio(await getPortfolio());
+      refreshPortfolio(hydratePortfolio);
       onToast(
         editingManager ? 'Property manager updated' : 'Property manager added',
         `${form.name} now manages ${form.assignedPropertyIds.length} ${form.assignedPropertyIds.length === 1 ? 'property' : 'properties'}.`,
