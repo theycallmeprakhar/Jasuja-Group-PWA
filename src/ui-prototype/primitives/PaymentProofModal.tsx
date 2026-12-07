@@ -114,7 +114,7 @@ export function PaymentProofModal({
     try {
       const uploaded = await uploadDocument(proofFile, 'payment-receipt');
 
-      const res = submitPaymentProof({
+      const res = await submitPaymentProof({
       propertyId: target.propertyId,
       subPropertyId: target.subPropertyId,
       submittedByUserId: activeUser.id,
