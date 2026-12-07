@@ -147,6 +147,7 @@ export interface PaymentProofSubmitInput {
   notes?: string;
   proofImageName: string;
   proofImageUrl: string;
+  proofDocumentId?: string;
 }
 
 export interface SupportTicketCreateInput {
@@ -1643,6 +1644,7 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         amountPaise: Math.round(input.amount * 100),
         paymentMode: input.paymentMode,
         transactionId: record.transactionId,
+        proofDocumentId: input.proofDocumentId ?? null,
       }).catch((error) => console.error('payment_persist_error', error));
 
       return { ok: true, data: record };
