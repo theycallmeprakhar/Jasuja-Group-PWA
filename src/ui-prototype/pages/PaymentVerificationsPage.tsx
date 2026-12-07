@@ -272,14 +272,20 @@ export function PaymentVerificationsPage({
                   <div className="flex flex-col sm:flex-row gap-4 flex-1 min-w-0">
                     <button
                       type="button"
-                      onClick={() => setLightboxProof(proof)}
+                      onClick={() => proof.proofImageUrl && setLightboxProof(proof)}
                       className="group relative w-full sm:w-44 h-28 rounded-[10px] border border-[#CBD5E1] bg-[#F8FAFC] overflow-hidden shrink-0 cursor-pointer"
                     >
-                      <img
-                        src={proof.proofImageUrl}
-                        alt={`Receipt uploaded by ${proof.submittedByName}`}
-                        className="w-full h-full object-cover"
-                      />
+                      {proof.proofImageUrl ? (
+                        <img
+                          src={proof.proofImageUrl}
+                          alt={`Receipt uploaded by ${proof.submittedByName}`}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-full items-center justify-center px-3 text-center text-xs text-[#64748B]">
+                          Receipt not stored — ask occupant to re-upload
+                        </span>
+                      )}
                       <span className="absolute inset-0 bg-[#0F172A]/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5 text-xs font-medium text-white">
                         <Eye className="w-4 h-4" aria-hidden="true" />
                         <span>Inspect Receipt</span>
