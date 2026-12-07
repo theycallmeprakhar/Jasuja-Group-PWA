@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { BRAND } from '../../config/brand';
 import { OccupantRecord, OccupantType, RentAgreementRecord, UserRecord } from '../../mock/types';
-import { createOccupancy, getPortfolio, updateOccupancy } from '../../services/backendApi';
+import { createOccupancy, refreshPortfolio, updateOccupancy } from '../../services/backendApi';
 import { useJasujaStore } from '../../state/JasujaStore';
 import { readFileAsDataUrl } from '../../utils/documentHelpers';
 import { AgreementPdfModal } from '../primitives/AgreementPdfModal';
@@ -237,7 +237,7 @@ export function TenantsShopkeepersPage({
       } else {
         await createOccupancy(payload);
       }
-      hydratePortfolio(await getPortfolio());
+      refreshPortfolio(hydratePortfolio);
       onToast(
         'success',
         editingOccupant
