@@ -33,7 +33,7 @@ export function PaymentProofModal({
   onSubmitted,
   onClose,
 }: PaymentProofModalProps) {
-  const { submitPaymentProof } = useJasujaStore();
+  const { submitPaymentProof, paymentSettings } = useJasujaStore();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI');
@@ -201,6 +201,53 @@ export function PaymentProofModal({
               Property Manager will verify and mark the bill paid.
             </p>
           </div>
+
+          {(paymentSettings.qrImageUrl ||
+            paymentSettings.upiId ||
+            paymentSettings.accountNumber ||
+            paymentSettings.beneficiaryName) && (
+            <div className="rounded-[12px] bg-[#F8FAFC] border border-[#E2E8F0] p-3.5 flex flex-col sm:flex-row gap-3.5 items-start">
+              {paymentSettings.qrImageUrl && (
+                <img
+                  src={paymentSettings.qrImageUrl}
+                  alt="Scan & Pay QR Code"
+                  className="w-28 h-28 rounded-[10px] object-contain bg-white border border-[#E2E8F0] p-1 shrink-0"
+                />
+              )}
+              <div className="flex-1 min-w-0 text-xs space-y-1">
+                <p className="font-semibold text-[#0F172A]">Payee Account &amp; UPI Details</p>
+                {paymentSettings.beneficiaryName && (
+                  <p className="text-[#334155]">
+                    <span className="text-[#64748B]">Account Name:</span>{' '}
+                    <span className="font-medium text-[#0F172A]">{paymentSettings.beneficiaryName}</span>
+                  </p>
+                )}
+                {paymentSettings.upiId && (
+                  <p className="text-[#334155]">
+                    <span className="text-[#64748B]">UPI ID:</span>{' '}
+                    <span className="font-mono-num font-semibold text-[#047857]">{paymentSettings.upiId}</span>
+                  </p>
+                )}
+                {(paymentSettings.bankName || paymentSettings.accountNumber) && (
+                  <p className="text-[#334155]">
+                    <span className="text-[#64748B]">Bank / A/C:</span>{' '}
+                    <span className="font-mono-num font-medium text-[#0F172A]">
+                      {[paymentSettings.bankName, paymentSettings.accountNumber].filter(Boolean).join(' · ')}
+                    </span>
+                  </p>
+                )}
+                {paymentSettings.ifscCode && (
+                  <p className="text-[#334155]">
+                    <span className="text-[#64748B]">IFSC:</span>{' '}
+                    <span className="font-mono-num font-medium text-[#0F172A]">{paymentSettings.ifscCode}</span>
+                  </p>
+                )}
+                {paymentSettings.instructions && (
+                  <p className="text-[11px] text-[#64748B] pt-1">{paymentSettings.instructions}</p>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Select

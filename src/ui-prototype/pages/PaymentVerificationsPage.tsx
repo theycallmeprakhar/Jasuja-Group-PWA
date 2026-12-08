@@ -4,9 +4,11 @@ import {
   Building2,
   CheckCircle2,
   Eye,
+  QrCode,
   Receipt,
   Search,
   ShieldAlert,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -16,10 +18,13 @@ import {
   PaymentVerificationStatus,
   UserRecord,
 } from '../../mock/types';
-import { useJasujaStore } from '../../state/JasujaStore';
+import { uploadPropertyImage } from '../../services/backendApi';
+import { PaymentSettings, useJasujaStore } from '../../state/JasujaStore';
 import { Badge } from '../primitives/Badge';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
+import { InlineFeedback } from '../primitives/InlineFeedback';
+import { Input } from '../primitives/Input';
 
 export interface PaymentVerificationsPageProps {
   activeUser: UserRecord;
@@ -32,7 +37,7 @@ export function PaymentVerificationsPage({
   visiblePropertyIds,
   onToast,
 }: PaymentVerificationsPageProps) {
-  const { properties, subProperties, services, reviewPaymentProof } = useJasujaStore();
+  const { properties, subProperties, services, reviewPaymentProof, paymentSettings, savePaymentSettings } = useJasujaStore();
 
   const [statusFilter, setStatusFilter] = useState<'all' | PaymentVerificationStatus>(
     'Pending Verification'
@@ -42,6 +47,14 @@ export function PaymentVerificationsPage({
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [lightboxProof, setLightboxProof] = useState<PaymentProofRecord | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsDraft, setSettingsDraft] = useState<PaymentSettings>(paymentSettings);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [uploadingQr, setUploadingQr] = useState(false);
+  const [settingsFeedback, setSettingsFeedback] = useState<{
+    tone: 'info' | 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const isSuperAdmin = activeUser.role === 'builder';
 
@@ -176,6 +189,174 @@ export function PaymentVerificationsPage({
           <p className="text-xs text-[#64748B] mt-1">Returned with reason for re-upload</p>
         </Card>
       </div>
+
+      {/* Builder: Payment QR & Bank Account Details Configuration */}
+      {isSuperAdmin && (
+        <Card padding="md" className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="p-2.5 rounded-[10px] bg-[#ECFDF5] text-[#047857] shrink-0">
+                <QrCode className="w-5 h-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                  Payment QR &amp; Bank Account Details
+                </h2>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Configure the UPI QR code and bank account details shown to tenants and shopkeepers when they pay rent or utility bills.
+                </p>
+              </div>
+            </div>
+            <Button
+              variant={settingsOpen ? 'secondary' : 'primary'}
+              size="sm"
+              onClick={() => {
+                setSettingsDraft(paymentSettings);
+                setSettingsFeedback(null);
+                setSettingsOpen((prev) => !prev);
+              }}
+            >
+              {settingsOpen ? 'Close' : paymentSettings.upiId || paymentSettings.accountNumber || paymentSettings.qrImageUrl ? 'Edit Payment Details' : 'Add QR & Bank Details'}
+            </Button>
+          </div>
+
+          {settingsFeedback && (
+            <InlineFeedback
+              tone={settingsFeedback.tone}
+              message={settingsFeedback.message}
+              onDismiss={() => setSettingsFeedback(null)}
+            />
+          )}
+
+          {settingsOpen && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingSettings(true);
+                setSettingsFeedback({ tone: 'info', message: 'Saving payment QR & bank details…' });
+                try {
+                  await savePaymentSettings(settingsDraft);
+                  setSettingsFeedback({ tone: 'success', message: 'Payment QR & bank details saved for tenants and shopkeepers.' });
+                  onToast('success', 'Payment details saved', 'Tenants & shopkeepers can now view the updated QR and bank details.');
+                  setSettingsOpen(false);
+                } catch (error) {
+                  const msg = error instanceof Error ? error.message : 'Unable to save payment details';
+                  setSettingsFeedback({ tone: 'error', message: `Save failed: ${msg}` });
+                } finally {
+                  setSavingSettings(false);
+                }
+              }}
+              className="space-y-4 pt-3 border-t border-[#E2E8F0]"
+            >
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <Input
+                  label="Beneficiary / Account Holder Name"
+                  value={settingsDraft.beneficiaryName}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, beneficiaryName: e.target.value })}
+                  placeholder="e.g. Jasuja Group"
+                />
+                <Input
+                  label="Bank Name"
+                  value={settingsDraft.bankName}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, bankName: e.target.value })}
+                  placeholder="e.g. HDFC Bank"
+                />
+                <Input
+                  label="Account Number"
+                  value={settingsDraft.accountNumber}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, accountNumber: e.target.value })}
+                  placeholder="e.g. 50200012345678"
+                />
+                <Input
+                  label="IFSC Code"
+                  value={settingsDraft.ifscCode}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, ifscCode: e.target.value.toUpperCase() })}
+                  placeholder="e.g. HDFC0001234"
+                />
+                <Input
+                  label="UPI ID"
+                  value={settingsDraft.upiId}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, upiId: e.target.value })}
+                  placeholder="e.g. jasujagroup@okhdfcbank"
+                />
+                <Input
+                  label="Payment Instructions (Optional)"
+                  value={settingsDraft.instructions}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, instructions: e.target.value })}
+                  placeholder="e.g. Mention Flat/Shop number in remarks"
+                />
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-3.5 rounded-[12px] bg-[#F8FAFC] border border-[#E2E8F0]">
+                {settingsDraft.qrImageUrl ? (
+                  <img
+                    src={settingsDraft.qrImageUrl}
+                    alt="Payment QR Code"
+                    className="w-24 h-24 rounded-[10px] object-contain bg-white border border-[#E2E8F0] p-1 shrink-0"
+                  />
+                ) : (
+                  <div className="w-24 h-24 rounded-[10px] bg-white border border-dashed border-[#CBD5E1] flex items-center justify-center text-[#94A3B8] shrink-0">
+                    <QrCode className="w-8 h-8" aria-hidden="true" />
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[#0F172A]">UPI / Payment QR Code Image</p>
+                  <p className="text-[11px] text-[#64748B]">
+                    Upload a JPG, PNG, or WebP QR code image (max 2 MB) for instant scan-and-pay.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-white border border-[#CBD5E1] text-xs font-medium text-[#0F172A] hover:border-[#047857] cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{uploadingQr ? 'Uploading…' : settingsDraft.qrImageUrl ? 'Change QR Image' : 'Upload QR Image'}</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        disabled={uploadingQr}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setUploadingQr(true);
+                          try {
+                            const url = await uploadPropertyImage(file);
+                            setSettingsDraft((prev) => ({ ...prev, qrImageUrl: url }));
+                          } catch (error) {
+                            setSettingsFeedback({
+                              tone: 'error',
+                              message: error instanceof Error ? error.message : 'Unable to upload QR image',
+                            });
+                          } finally {
+                            setUploadingQr(false);
+                          }
+                        }}
+                      />
+                    </label>
+                    {settingsDraft.qrImageUrl && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSettingsDraft((prev) => ({ ...prev, qrImageUrl: '' }))}
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <Button variant="secondary" onClick={() => setSettingsOpen(false)} disabled={savingSettings}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" disabled={savingSettings || uploadingQr}>
+                  {savingSettings ? 'Saving…' : 'Save Payment Details'}
+                </Button>
+              </div>
+            </form>
+          )}
+        </Card>
+      )}
 
       {/* Filter Bar */}
       <Card padding="none" className="overflow-hidden">

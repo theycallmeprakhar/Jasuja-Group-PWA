@@ -1315,6 +1315,20 @@ export function ServicesModulePage({
                                       {formatINR(st.approved)} / {formatINR(r.monthlyRent)}
                                     </p>
                                   )}
+                                  {(() => {
+                                    const latestRejected = services.paymentProofs.find(
+                                      (p) =>
+                                        p.billType === 'rent' &&
+                                        p.subPropertyId === r.subPropertyId &&
+                                        p.status === 'Rejected'
+                                    );
+                                    if (!latestRejected || st.label === 'Paid') return null;
+                                    return (
+                                      <p className="text-[11px] text-[#B91C1C]">
+                                        Rejected: {latestRejected.rejectionReason || 'Re-upload required'}
+                                      </p>
+                                    );
+                                  })()}
                                 </div>
                               </td>
                               <td className="py-3 px-4 text-right">
@@ -1799,7 +1813,22 @@ export function ServicesModulePage({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0]">
-                    {filteredPropertyTax.map((r) => (
+                    {filteredPropertyTax.map((r) => {
+                      const latestProof = services.paymentProofs.find(
+                        (p) =>
+                          p.billType === 'property-tax' &&
+                          p.propertyId === r.propertyId &&
+                          (r.subPropertyId ? p.subPropertyId === r.subPropertyId : true)
+                      );
+                      const effectiveStatus =
+                        r.status === 'Paid' || latestProof?.status === 'Approved'
+                          ? 'Paid'
+                          : latestProof?.status === 'Pending Verification' || r.status === 'Pending Verification'
+                            ? 'Pending Verification'
+                            : latestProof?.status === 'Rejected'
+                              ? 'Rejected'
+                              : 'Pending';
+                      return (
                       <tr key={r.id} className="hover:bg-[#F8FAFC]">
                         <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
                           {r.id}
@@ -1821,21 +1850,30 @@ export function ServicesModulePage({
                           {formatINR(r.assessedAmount)}
                         </td>
                         <td className="py-3 px-4">
-                          <Badge
-                            label={r.status}
-                            tone={
-                              r.status === 'Paid'
-                                ? 'success'
-                                : r.status === 'Pending Verification'
-                                  ? 'info'
-                                  : 'warning'
-                            }
-                            icon={r.status === 'Paid' ? 'verified' : 'pending'}
-                          />
+                          <div className="space-y-0.5">
+                            <Badge
+                              label={effectiveStatus}
+                              tone={
+                                effectiveStatus === 'Paid'
+                                  ? 'success'
+                                  : effectiveStatus === 'Pending Verification'
+                                    ? 'info'
+                                    : effectiveStatus === 'Rejected'
+                                      ? 'error'
+                                      : 'warning'
+                              }
+                              icon={effectiveStatus === 'Paid' ? 'verified' : 'pending'}
+                            />
+                            {effectiveStatus === 'Rejected' && latestProof?.rejectionReason && (
+                              <p className="text-[11px] text-[#B91C1C]">
+                                {latestProof.rejectionReason}
+                              </p>
+                            )}
+                          </div>
                         </td>
                         {isTenant && (
                           <td className="py-3 px-4 text-right">
-                            {r.status === 'Pending' ? (
+                            {effectiveStatus === 'Pending' || effectiveStatus === 'Rejected' ? (
                               <Button
                                 variant="primary"
                                 size="sm"
@@ -1851,7 +1889,7 @@ export function ServicesModulePage({
                                   })
                                 }
                               >
-                                Pay &amp; Upload Proof
+                                {effectiveStatus === 'Rejected' ? 'Re-upload Proof' : 'Pay & Upload Proof'}
                               </Button>
                             ) : r.status === 'Pending Verification' ? (
                               <span className="text-xs font-medium text-[#0F766E]">
@@ -1863,7 +1901,8 @@ export function ServicesModulePage({
                           </td>
                         )}
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2006,7 +2045,22 @@ export function ServicesModulePage({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0]">
-                    {filteredElectricity.map((r) => (
+                    {filteredElectricity.map((r) => {
+                      const latestProof = services.paymentProofs.find(
+                        (p) =>
+                          p.billType === 'electricity' &&
+                          p.propertyId === r.propertyId &&
+                          (r.subPropertyId ? p.subPropertyId === r.subPropertyId : true)
+                      );
+                      const effectiveStatus =
+                        r.status === 'Paid' || latestProof?.status === 'Approved'
+                          ? 'Paid'
+                          : latestProof?.status === 'Pending Verification' || r.status === 'Pending Verification'
+                            ? 'Pending Verification'
+                            : latestProof?.status === 'Rejected'
+                              ? 'Rejected'
+                              : 'Due';
+                      return (
                       <tr key={r.id} className="hover:bg-[#F8FAFC]">
                         <td className="py-3 px-4 font-mono-num text-xs font-medium text-[#047857]">
                           {r.id}
@@ -2030,21 +2084,30 @@ export function ServicesModulePage({
                           {formatINR(r.amount)}
                         </td>
                         <td className="py-3 px-4">
-                          <Badge
-                            label={r.status}
-                            tone={
-                              r.status === 'Paid'
-                                ? 'success'
-                                : r.status === 'Pending Verification'
-                                  ? 'info'
-                                  : 'warning'
-                            }
-                            icon={r.status === 'Paid' ? 'verified' : 'pending'}
-                          />
+                          <div className="space-y-0.5">
+                            <Badge
+                              label={effectiveStatus}
+                              tone={
+                                effectiveStatus === 'Paid'
+                                  ? 'success'
+                                  : effectiveStatus === 'Pending Verification'
+                                    ? 'info'
+                                    : effectiveStatus === 'Rejected'
+                                      ? 'error'
+                                      : 'warning'
+                              }
+                              icon={effectiveStatus === 'Paid' ? 'verified' : 'pending'}
+                            />
+                            {effectiveStatus === 'Rejected' && latestProof?.rejectionReason && (
+                              <p className="text-[11px] text-[#B91C1C]">
+                                {latestProof.rejectionReason}
+                              </p>
+                            )}
+                          </div>
                         </td>
                         {isTenant && (
                           <td className="py-3 px-4 text-right">
-                            {r.status === 'Due' ? (
+                            {effectiveStatus === 'Due' || effectiveStatus === 'Rejected' ? (
                               <Button
                                 variant="primary"
                                 size="sm"
@@ -2060,9 +2123,9 @@ export function ServicesModulePage({
                                   })
                                 }
                               >
-                                Pay &amp; Upload Proof
+                                {effectiveStatus === 'Rejected' ? 'Re-upload Proof' : 'Pay & Upload Proof'}
                               </Button>
-                            ) : r.status === 'Pending Verification' ? (
+                            ) : effectiveStatus === 'Pending Verification' ? (
                               <span className="text-xs font-medium text-[#0F766E]">
                                 Under Manager Review
                               </span>
@@ -2072,7 +2135,8 @@ export function ServicesModulePage({
                           </td>
                         )}
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

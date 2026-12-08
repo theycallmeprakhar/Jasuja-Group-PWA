@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Building2,
   Edit3,
+  Eye,
   FileText,
   Home,
   Search,
@@ -12,6 +13,16 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { BRAND } from '../../config/brand';
 import { OccupantRecord, OccupantType, RentAgreementRecord, UserRecord } from '../../mock/types';
 import { createOccupancy, createServiceRecord, deleteOccupancy, getPortfolio, updateOccupancy } from '../../services/backendApi';
@@ -79,6 +90,8 @@ export function TenantsShopkeepersPage({
   } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [detailsOccupant, setDetailsOccupant] = useState<OccupantRecord | null>(null);
+  const [paymentBillFilter, setPaymentBillFilter] = useState<'all' | 'rent' | 'electricity' | 'property-tax'>('all');
   const [feedback, setFeedback] = useState<{
     tone: 'info' | 'success' | 'error';
     message: string;
@@ -627,6 +640,17 @@ export function TenantsShopkeepersPage({
                           <Button
                             variant="secondary"
                             size="sm"
+                            leftIcon={<Eye className="w-3.5 h-3.5" />}
+                            onClick={() => {
+                              setPaymentBillFilter('all');
+                              setDetailsOccupant(occ);
+                            }}
+                          >
+                            Details
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
                             leftIcon={<Edit3 className="w-3.5 h-3.5" />}
                             onClick={() => openEditDrawer(occ)}
                           >
@@ -944,6 +968,217 @@ export function TenantsShopkeepersPage({
               </form>
             </div>
           </div>,
+          document.body
+        )}
+
+      {/* Occupant Details & Payment History Modal */}
+      {detailsOccupant &&
+        createPortal(
+          (() => {
+            const prop = properties.find((p) => p.id === detailsOccupant.propertyId);
+            const unit = subProperties.find((u) => u.id === detailsOccupant.subPropertyId);
+            const agreement = services.rentAgreements.find(
+              (a) => a.id === detailsOccupant.agreementId || a.subPropertyId === detailsOccupant.subPropertyId
+            );
+            const occupantPayments = services.paymentProofs.filter(
+              (p) =>
+                p.subPropertyId === detailsOccupant.subPropertyId ||
+                p.submittedByName.toLowerCase() === detailsOccupant.displayName.toLowerCase()
+            );
+            const filteredPayments =
+              paymentBillFilter === 'all'
+                ? occupantPayments
+                : occupantPayments.filter((p) => p.billType === paymentBillFilter);
+
+            const chartData = (['rent', 'electricity', 'property-tax'] as const).map((bt) => {
+              const rows = occupantPayments.filter((p) => p.billType === bt);
+              return {
+                category: bt === 'rent' ? 'Rent' : bt === 'electricity' ? 'Electricity' : 'Property Tax',
+                Approved: rows.filter((r) => r.status === 'Approved').reduce((s, r) => s + r.amount, 0),
+                Pending: rows.filter((r) => r.status === 'Pending Verification').reduce((s, r) => s + r.amount, 0),
+                Rejected: rows.filter((r) => r.status === 'Rejected').reduce((s, r) => s + r.amount, 0),
+              };
+            });
+
+            return (
+              <div
+                className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="occupant-details-title"
+              >
+                <div className="w-full max-w-4xl max-h-[92vh] rounded-[16px] bg-white border border-[#E2E8F0] shadow-2xl flex flex-col overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3 bg-[#F8FAFC]">
+                    <div>
+                      <h2
+                        id="occupant-details-title"
+                        className="font-display text-lg font-semibold text-[#0F172A]"
+                      >
+                        {detailsOccupant.displayName}
+                      </h2>
+                      <p className="text-xs text-[#64748B]">
+                        {detailsOccupant.occupantType === 'shopkeeper' ? 'Commercial Shopkeeper' : 'Resident Tenant'} ·{' '}
+                        {prop?.name ?? detailsOccupant.propertyId} ·{' '}
+                        {unit ? `${unit.type === 'flat' ? 'Flat' : 'Shop'} ${unit.unitNumber}` : detailsOccupant.subPropertyId}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+                        onClick={() => {
+                          const target = detailsOccupant;
+                          setDetailsOccupant(null);
+                          openEditDrawer(target);
+                        }}
+                      >
+                        Edit Details
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => setDetailsOccupant(null)}
+                        aria-label="Close occupant details"
+                        className="p-2 rounded-lg text-[#64748B] hover:bg-[#E2E8F0]/60 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                    {/* Contact & Lease Summary */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                      <div className="rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] p-3">
+                        <p className="text-[#64748B]">Contact</p>
+                        <p className="font-medium text-[#0F172A] mt-0.5 truncate">{detailsOccupant.email}</p>
+                        <p className="font-mono text-[#475569]">{detailsOccupant.contactNumber}</p>
+                      </div>
+                      <div className="rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] p-3">
+                        <p className="text-[#64748B]">Monthly Rent</p>
+                        <p className="font-mono text-sm font-semibold text-[#0F172A] mt-0.5">
+                          {agreement ? `₹${agreement.monthlyRent.toLocaleString('en-IN')}` : '—'}
+                        </p>
+                      </div>
+                      <div className="rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] p-3">
+                        <p className="text-[#64748B]">Security Deposit</p>
+                        <p className="font-mono text-sm font-semibold text-[#0F172A] mt-0.5">
+                          {agreement ? `₹${agreement.securityDeposit.toLocaleString('en-IN')}` : '—'}
+                        </p>
+                      </div>
+                      <div className="rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] p-3">
+                        <p className="text-[#64748B]">Lease Term</p>
+                        <p className="font-mono text-xs font-medium text-[#0F172A] mt-0.5">
+                          {agreement ? `${agreement.startDate} – ${agreement.endDate}` : '—'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Small Graphical Representation */}
+                    <Card padding="md" className="space-y-2">
+                      <h3 className="font-display text-sm font-semibold text-[#0F172A]">
+                        Payment Breakdown (Rent, Electricity &amp; Property Tax)
+                      </h3>
+                      <div className="h-48 w-full">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={chartData} margin={{ top: 6, right: 12, left: -12, bottom: 0 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                            <XAxis dataKey="category" tick={{ fontSize: 12, fill: '#475569' }} />
+                            <YAxis tick={{ fontSize: 11, fill: '#475569' }} />
+                            <Tooltip />
+                            <Legend wrapperStyle={{ fontSize: 11 }} />
+                            <Bar dataKey="Approved" fill="#047857" radius={[4, 4, 0, 0]} />
+                            <Bar dataKey="Pending" fill="#D97706" radius={[4, 4, 0, 0]} />
+                            <Bar dataKey="Rejected" fill="#DC2626" radius={[4, 4, 0, 0]} />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </Card>
+
+                    {/* Payment History Table with Filter */}
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-display text-sm font-semibold text-[#0F172A]">
+                          Payment History ({filteredPayments.length})
+                        </h3>
+                        <div className="inline-flex rounded-[10px] bg-[#F1F5F9] p-1 border border-[#E2E8F0]">
+                          {(
+                            [
+                              { id: 'all', label: 'All' },
+                              { id: 'rent', label: 'Rent' },
+                              { id: 'electricity', label: 'Electricity Bill' },
+                              { id: 'property-tax', label: 'Property Tax' },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setPaymentBillFilter(tab.id)}
+                              className={`px-2.5 py-1 rounded-[8px] text-xs font-medium cursor-pointer transition-colors ${
+                                paymentBillFilter === tab.id
+                                  ? 'bg-white text-[#047857] shadow-xs'
+                                  : 'text-[#475569] hover:text-[#0F172A]'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {filteredPayments.length === 0 ? (
+                        <div className="rounded-[12px] border border-dashed border-[#CBD5E1] p-6 text-center text-xs text-[#64748B]">
+                          No payment records found for this filter.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto rounded-[12px] border border-[#E2E8F0]">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] font-medium">
+                                <th className="py-2.5 px-3">Date</th>
+                                <th className="py-2.5 px-3">Bill Type</th>
+                                <th className="py-2.5 px-3 text-right">Amount</th>
+                                <th className="py-2.5 px-3">Mode</th>
+                                <th className="py-2.5 px-3">UTR / Ref</th>
+                                <th className="py-2.5 px-3">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#E2E8F0]">
+                              {filteredPayments.map((p) => (
+                                <tr key={p.id} className="hover:bg-[#F8FAFC]">
+                                  <td className="py-2.5 px-3 font-mono text-[#475569]">{p.paymentDate}</td>
+                                  <td className="py-2.5 px-3 font-medium text-[#0F172A] capitalize">
+                                    {p.billType.replace('-', ' ')}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono font-semibold text-[#0F172A]">
+                                    ₹{p.amount.toLocaleString('en-IN')}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-[#334155]">{p.paymentMode}</td>
+                                  <td className="py-2.5 px-3 font-mono text-[#047857]">{p.transactionId}</td>
+                                  <td className="py-2.5 px-3">
+                                    <Badge
+                                      label={p.status}
+                                      tone={
+                                        p.status === 'Approved'
+                                          ? 'success'
+                                          : p.status === 'Rejected'
+                                            ? 'error'
+                                            : 'warning'
+                                      }
+                                    />
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })(),
           document.body
         )}
 

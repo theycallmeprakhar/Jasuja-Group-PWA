@@ -81,6 +81,19 @@ export type LandAssetRecord = {
   surveyOrPlotNumber: string;
   totalAreaSqFt: number;
   linkedPropertyId: string | null;
+  saleStatus?: 'Available' | 'Sold';
+  assignedSalesEmployeeId?: string | null;
+  buyerName?: string;
+  salePrice?: number;
+  saleDate?: string;
+  createdAt: string;
+};
+
+export type SalesEmployeeRecord = {
+  id: string;
+  name: string;
+  email: string;
+  contactNumber: string;
   createdAt: string;
 };
 

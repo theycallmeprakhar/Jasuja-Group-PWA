@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, Edit3, LandPlot, MapPin, Plus, Search, Trash2, X } from 'lucide-react';
+import { Building2, CheckCircle2, Edit3, Eye, LandPlot, MapPin, Plus, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { BRAND } from '../../config/brand';
 import { LandAssetRecord } from '../../mock/types';
 import { LandFormInput, useJasujaStore } from '../../state/JasujaStore';
@@ -9,6 +9,7 @@ import {
   getPortfolio,
   updateLandAsset as updateLandAssetApi,
 } from '../../services/backendApi';
+import { Badge } from '../primitives/Badge';
 import { Button } from '../primitives/Button';
 import { Card } from '../primitives/Card';
 import { InlineFeedback } from '../primitives/InlineFeedback';
@@ -28,7 +29,7 @@ const EMPTY_LAND_FORM: LandFormInput = {
 };
 
 export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrationPageProps) {
-  const { landAssets, properties, hydratePortfolio } = useJasujaStore();
+  const { landAssets, properties, salesEmployees, addSalesEmployee, recordLandSale, hydratePortfolio } = useJasujaStore();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'undeveloped' | 'linked'>('all');
@@ -38,6 +39,16 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [viewingLand, setViewingLand] = useState<LandAssetRecord | null>(null);
+  const [sellingLand, setSellingLand] = useState<LandAssetRecord | null>(null);
+  const [saleBuyerName, setSaleBuyerName] = useState('');
+  const [salePrice, setSalePrice] = useState('');
+  const [saleDate, setSaleDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [saleEmployeeId, setSaleEmployeeId] = useState('');
+  const [salesEmpModalOpen, setSalesEmpModalOpen] = useState(false);
+  const [salesEmpName, setSalesEmpName] = useState('');
+  const [salesEmpEmail, setSalesEmpEmail] = useState('');
+  const [salesEmpPhone, setSalesEmpPhone] = useState('');
   const [feedback, setFeedback] = useState<{
     tone: 'info' | 'success' | 'error';
     message: string;
@@ -158,9 +169,18 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
             {BRAND.name} properties without duplicating land records.
           </p>
         </div>
-        <Button variant="primary" leftIcon={<Plus className="w-4 h-4" />} onClick={openAdd}>
-          Register Land Asset
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            leftIcon={<UserPlus className="w-4 h-4" />}
+            onClick={() => setSalesEmpModalOpen(true)}
+          >
+            Add Sale Employee
+          </Button>
+          <Button variant="primary" leftIcon={<Plus className="w-4 h-4" />} onClick={openAdd}>
+            Register Land Asset
+          </Button>
+        </div>
       </div>
 
       {/* Summary Strip */}
@@ -359,6 +379,7 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
                   <th className="py-3 px-4">Location</th>
                   <th className="py-3 px-4 text-right">Total Area ({BRAND.areaUnit})</th>
                   <th className="py-3 px-4">Linked Property</th>
+                  <th className="py-3 px-4">Sale Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -401,8 +422,44 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
                           <span className="text-[#64748B]">Independent / Undeveloped</span>
                         )}
                       </td>
+                      <td className="py-3 px-4 text-xs">
+                        {land.saleStatus === 'Sold' ? (
+                          <div className="space-y-0.5">
+                            <Badge label="Sold" tone="success" icon="verified" />
+                            {land.buyerName && (
+                              <p className="text-[11px] text-[#475569]">Buyer: {land.buyerName}</p>
+                            )}
+                          </div>
+                        ) : (
+                          <Badge label="Available" tone="neutral" />
+                        )}
+                      </td>
                       <td className="py-3 px-4 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            leftIcon={<Eye className="w-3.5 h-3.5" />}
+                            onClick={() => setViewingLand(land)}
+                          >
+                            Preview
+                          </Button>
+                          {land.saleStatus !== 'Sold' && (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              leftIcon={<CheckCircle2 className="w-3.5 h-3.5" />}
+                              onClick={() => {
+                                setSellingLand(land);
+                                setSaleBuyerName('');
+                                setSalePrice('');
+                                setSaleDate(new Date().toISOString().slice(0, 10));
+                                setSaleEmployeeId(salesEmployees[0]?.id ?? '');
+                              }}
+                            >
+                              Mark Sold
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="sm"
@@ -431,6 +488,148 @@ export function LandRegistrationPage({ onOpenProperty, onToast }: LandRegistrati
           </div>
         )}
       </Card>
+
+      {/* Add Sale Employee Modal */}
+      {salesEmpModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <Card padding="lg" className="w-full max-w-md space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+              <h2 className="font-display text-base font-semibold text-[#0F172A]">Add Sale Employee</h2>
+              <button type="button" onClick={() => setSalesEmpModalOpen(false)} className="p-1.5 rounded-lg text-[#64748B] hover:bg-[#F1F5F9] cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await addSalesEmployee({ name: salesEmpName, email: salesEmpEmail, contactNumber: salesEmpPhone });
+                setFeedback({ tone: 'success', message: `Added Sale Employee ${salesEmpName}.` });
+                onToast('Sale Employee added', `${salesEmpName} can now be mapped to land sales.`, 'success');
+                setSalesEmpName('');
+                setSalesEmpEmail('');
+                setSalesEmpPhone('');
+                setSalesEmpModalOpen(false);
+              }}
+              className="space-y-3"
+            >
+              <Input label="Employee Name *" value={salesEmpName} onChange={(e) => setSalesEmpName(e.target.value)} required />
+              <Input label="Email *" type="email" value={salesEmpEmail} onChange={(e) => setSalesEmpEmail(e.target.value)} required />
+              <Input label="Contact Number *" type="tel" value={salesEmpPhone} onChange={(e) => setSalesEmpPhone(e.target.value)} required />
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="secondary" onClick={() => setSalesEmpModalOpen(false)}>Cancel</Button>
+                <Button type="submit" variant="primary">Save Employee</Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+
+      {/* Record Land Sale Modal */}
+      {sellingLand && (
+        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <Card padding="lg" className="w-full max-w-md space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-[#0F172A]">Record Land Sale · {sellingLand.name}</h2>
+                <p className="text-xs text-[#64748B]">Marks land as Sold and automatically adds sale to Income Ledger.</p>
+              </div>
+              <button type="button" onClick={() => setSellingLand(null)} className="p-1.5 rounded-lg text-[#64748B] hover:bg-[#F1F5F9] cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await recordLandSale({
+                  landId: sellingLand.id,
+                  salesEmployeeId: saleEmployeeId || null,
+                  buyerName: saleBuyerName,
+                  salePrice: Number(salePrice),
+                  saleDate,
+                });
+                setFeedback({ tone: 'success', message: `${sellingLand.name} marked Sold and recorded in Income Ledger.` });
+                onToast('Land sale recorded', `${sellingLand.name} marked Sold.`, 'success');
+                setSellingLand(null);
+              }}
+              className="space-y-3"
+            >
+              <Select
+                label="Sold By (Sale Employee)"
+                value={saleEmployeeId}
+                onChange={(e) => setSaleEmployeeId(e.target.value)}
+                options={[
+                  { value: '', label: 'Direct / Builder Sale' },
+                  ...salesEmployees.map((emp) => ({ value: emp.id, label: `${emp.name} (${emp.email})` })),
+                ]}
+              />
+              <Input label="Buyer Name *" value={saleBuyerName} onChange={(e) => setSaleBuyerName(e.target.value)} required />
+              <Input label="Sale Price (INR) *" type="number" min={1} value={salePrice} onChange={(e) => setSalePrice(e.target.value)} required />
+              <Input label="Sale Date *" type="date" value={saleDate} onChange={(e) => setSaleDate(e.target.value)} required />
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="secondary" onClick={() => setSellingLand(null)}>Cancel</Button>
+                <Button type="submit" variant="primary">Confirm Sale</Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+
+      {/* Land Details Preview Modal */}
+      {viewingLand && (
+        <div className="fixed inset-0 z-50 bg-[#0F172A]/60 backdrop-blur-[2px] flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <Card padding="lg" className="w-full max-w-lg space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-[#0F172A]">{viewingLand.name}</h2>
+                <p className="text-xs text-[#64748B] font-mono">{viewingLand.surveyOrPlotNumber}</p>
+              </div>
+              <button type="button" onClick={() => setViewingLand(null)} className="p-1.5 rounded-lg text-[#64748B] hover:bg-[#F1F5F9] cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <dl className="grid grid-cols-2 gap-3 text-xs">
+              <div className="rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] p-3">
+                <dt className="text-[#64748B]">Location</dt>
+                <dd className="font-medium text-[#0F172A] mt-0.5">{viewingLand.location}</dd>
+              </div>
+              <div className="rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] p-3">
+                <dt className="text-[#64748B]">Total Area</dt>
+                <dd className="font-mono font-semibold text-[#0F172A] mt-0.5">{viewingLand.totalAreaSqFt.toLocaleString('en-IN')} {BRAND.areaUnit}</dd>
+              </div>
+              <div className="rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] p-3">
+                <dt className="text-[#64748B]">Sale Status</dt>
+                <dd className="mt-1">
+                  <Badge label={viewingLand.saleStatus === 'Sold' ? 'Sold' : 'Available'} tone={viewingLand.saleStatus === 'Sold' ? 'success' : 'neutral'} />
+                </dd>
+              </div>
+              <div className="rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] p-3">
+                <dt className="text-[#64748B]">Sold By</dt>
+                <dd className="font-medium text-[#0F172A] mt-0.5">
+                  {viewingLand.assignedSalesEmployeeId
+                    ? salesEmployees.find((e) => e.id === viewingLand.assignedSalesEmployeeId)?.name ?? 'Sale Employee'
+                    : viewingLand.saleStatus === 'Sold'
+                      ? 'Direct / Builder'
+                      : '—'}
+                </dd>
+              </div>
+              {viewingLand.saleStatus === 'Sold' && (
+                <>
+                  <div className="rounded-[10px] bg-[#ECFDF5] border border-[#A7F3D0] p-3">
+                    <dt className="text-[#065F46]">Buyer Name</dt>
+                    <dd className="font-semibold text-[#0F172A] mt-0.5">{viewingLand.buyerName || '—'}</dd>
+                  </div>
+                  <div className="rounded-[10px] bg-[#ECFDF5] border border-[#A7F3D0] p-3">
+                    <dt className="text-[#065F46]">Sale Price &amp; Date</dt>
+                    <dd className="font-mono font-semibold text-[#0F172A] mt-0.5">
+                      {viewingLand.salePrice ? `₹${viewingLand.salePrice.toLocaleString('en-IN')}` : '—'} · {viewingLand.saleDate || ''}
+                    </dd>
+                  </div>
+                </>
+              )}
+            </dl>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

@@ -37,6 +37,7 @@ import {
   PropertyType,
   RentAgreementRecord,
   Role,
+  SalesEmployeeRecord,
   SecurityRecord,
   ServiceRequestRecord,
   SubPropertyRecord,
@@ -52,6 +53,26 @@ import {
 export type ActionResult<T = void> =
   | { ok: true; data: T }
   | { ok: false; error: string };
+
+export interface PaymentSettings {
+  beneficiaryName: string;
+  bankName: string;
+  accountNumber: string;
+  ifscCode: string;
+  upiId: string;
+  qrImageUrl: string;
+  instructions: string;
+}
+
+const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
+  beneficiaryName: '',
+  bankName: '',
+  accountNumber: '',
+  ifscCode: '',
+  upiId: '',
+  qrImageUrl: '',
+  instructions: '',
+};
 
 export interface PropertyFormInput {
   name: string;
@@ -246,6 +267,17 @@ interface JasujaStoreContextValue {
   updateSupportTicketStatus: (ticketId: string, status: SupportTicketStatus) => void;
   viewedTicketIds: Set<string>;
   markTicketViewed: (ticketId: string) => void;
+  paymentSettings: PaymentSettings;
+  savePaymentSettings: (settings: PaymentSettings) => Promise<void>;
+  salesEmployees: SalesEmployeeRecord[];
+  addSalesEmployee: (input: { name: string; email: string; contactNumber: string }) => Promise<void>;
+  recordLandSale: (input: {
+    landId: string;
+    salesEmployeeId?: string | null;
+    buyerName: string;
+    salePrice: number;
+    saleDate: string;
+  }) => Promise<void>;
 }
 
 const JasujaStoreContext = createContext<JasujaStoreContextValue | null>(null);
@@ -280,6 +312,8 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
   const [occupants, setOccupants] = useState<OccupantRecord[]>([]);
   const [pendingUsers, setPendingUsers] = useState<PendingUserRecord[]>([]);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [salesEmployees, setSalesEmployees] = useState<SalesEmployeeRecord[]>([]);
+  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
   const [services, setServices] = useState<PropertyServicesDataset>({
     rentAgreements: [], incomeRecords: [], cleaningRecords: [], securityRecords: [],
     propertyTaxRecords: [], visitorParkingRecords: [], electricityRecords: [],
@@ -321,16 +355,59 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         createdAt: property.createdAt,
       };
     }));
-    setLandAssets(portfolio.landAssets.map((land) => ({
-      id: land.id,
-      organizationId: land.organizationId,
-      name: land.name,
-      location: land.location,
-      surveyOrPlotNumber: land.surveyOrPlotNumber,
-      totalAreaSqFt: land.totalAreaSqFt,
-      linkedPropertyId: land.linkedPropertyId,
-      createdAt: land.createdAt,
-    })));
+    const hydratedSalesEmployees: SalesEmployeeRecord[] = [];
+    const landSaleMap = new Map<string, { saleStatus: 'Available' | 'Sold'; assignedSalesEmployeeId?: string | null; buyerName?: string; salePrice?: number; saleDate?: string }>();
+    for (const row of portfolio.services) {
+      if (String(row.status) === 'sales-employee') {
+        const emp = ((row.data as Record<string, unknown>)?.employee ?? {}) as Partial<SalesEmployeeRecord>;
+        if (emp.id && emp.name) {
+          hydratedSalesEmployees.push({
+            id: String(emp.id),
+            name: String(emp.name),
+            email: String(emp.email ?? ''),
+            contactNumber: String(emp.contactNumber ?? ''),
+            createdAt: String(emp.createdAt ?? row.effectiveAt ?? ''),
+          });
+        }
+      } else if (String(row.status) === 'land-sale') {
+        const sale = ((row.data as Record<string, unknown>)?.sale ?? {}) as {
+          landId?: string;
+          saleStatus?: 'Available' | 'Sold';
+          assignedSalesEmployeeId?: string | null;
+          buyerName?: string;
+          salePrice?: number;
+          saleDate?: string;
+        };
+        if (sale.landId) {
+          landSaleMap.set(sale.landId, {
+            saleStatus: sale.saleStatus ?? 'Available',
+            assignedSalesEmployeeId: sale.assignedSalesEmployeeId ?? null,
+            buyerName: sale.buyerName,
+            salePrice: sale.salePrice,
+            saleDate: sale.saleDate,
+          });
+        }
+      }
+    }
+    setSalesEmployees(hydratedSalesEmployees);
+    setLandAssets(portfolio.landAssets.map((land) => {
+      const saleInfo = landSaleMap.get(land.id);
+      return {
+        id: land.id,
+        organizationId: land.organizationId,
+        name: land.name,
+        location: land.location,
+        surveyOrPlotNumber: land.surveyOrPlotNumber,
+        totalAreaSqFt: land.totalAreaSqFt,
+        linkedPropertyId: land.linkedPropertyId,
+        saleStatus: saleInfo?.saleStatus ?? 'Available',
+        assignedSalesEmployeeId: saleInfo?.assignedSalesEmployeeId ?? null,
+        buyerName: saleInfo?.buyerName,
+        salePrice: saleInfo?.salePrice,
+        saleDate: saleInfo?.saleDate,
+        createdAt: land.createdAt,
+      };
+    }));
     setFloors(portfolio.floors.map((floor) => ({
       id: floor.id,
       propertyId: floor.propertyId,
@@ -496,6 +573,41 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
         rejectionReason: row.rejectionReason ? String(row.rejectionReason) : undefined,
       };
     });
+    for (const proof of nextServices.paymentProofs) {
+      if (proof.status !== 'Approved') continue;
+      const alreadyInLedger = nextServices.incomeRecords.some(
+        (inc) => inc.id === `INC-${proof.id}` || (proof.transactionId && inc.referenceCode === proof.transactionId)
+      );
+      if (alreadyInLedger) continue;
+      nextServices.incomeRecords.push({
+        id: `INC-${proof.id}`,
+        propertyId: proof.propertyId,
+        subPropertyId: proof.subPropertyId,
+        category: 'rental',
+        title: `${proof.billLabel} · ${proof.submittedByName}`,
+        amount: proof.amount,
+        recordedDate: proof.paymentDate,
+        referenceCode: proof.transactionId,
+        status: 'Received',
+      });
+    }
+    for (const land of portfolio.landAssets) {
+      const saleInfo = landSaleMap.get(land.id);
+      if (saleInfo?.saleStatus !== 'Sold' || !(saleInfo.salePrice && saleInfo.salePrice > 0)) continue;
+      const saleIncId = `INC-LAND-${land.id}`;
+      if (nextServices.incomeRecords.some((inc) => inc.id === saleIncId)) continue;
+      nextServices.incomeRecords.push({
+        id: saleIncId,
+        propertyId: land.linkedPropertyId ?? portfolio.properties[0]?.id ?? '',
+        subPropertyId: null,
+        category: 'sale',
+        title: `Land Sale · ${land.name}${saleInfo.buyerName ? ` (${saleInfo.buyerName})` : ''}`,
+        amount: saleInfo.salePrice,
+        recordedDate: saleInfo.saleDate ?? new Date().toISOString().slice(0, 10),
+        referenceCode: land.surveyOrPlotNumber,
+        status: 'Received',
+      });
+    }
     nextServices.supportTickets = portfolio.tickets.map((row) => {
       const raiserId = String(row.raisedByUserId);
       const raiser = userLookup.get(raiserId);
@@ -529,6 +641,21 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
           }),
       };
     });
+    const hydratedPaymentSettingsRow = portfolio.services.find(
+      (row) => String(row.status) === 'payment-settings'
+    );
+    if (hydratedPaymentSettingsRow) {
+      const s = ((hydratedPaymentSettingsRow.data as Record<string, unknown>)?.settings ?? {}) as Partial<PaymentSettings>;
+      setPaymentSettings({
+        beneficiaryName: typeof s.beneficiaryName === 'string' ? s.beneficiaryName : '',
+        bankName: typeof s.bankName === 'string' ? s.bankName : '',
+        accountNumber: typeof s.accountNumber === 'string' ? s.accountNumber : '',
+        ifscCode: typeof s.ifscCode === 'string' ? s.ifscCode : '',
+        upiId: typeof s.upiId === 'string' ? s.upiId : '',
+        qrImageUrl: typeof s.qrImageUrl === 'string' ? s.qrImageUrl : '',
+        instructions: typeof s.instructions === 'string' ? s.instructions : '',
+      });
+    }
     setServices(nextServices);
     setPendingUsers(portfolio.pendingUsers ?? []);
     setNotifications(portfolio.notifications ?? []);
@@ -1894,6 +2021,118 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
     [hydratePortfolio]
   );
 
+  const savePaymentSettings = useCallback(
+    async (settings: PaymentSettings) => {
+      setPaymentSettings(settings);
+      const anchorPropertyId = properties[0]?.id;
+      if (!anchorPropertyId) return;
+      await createServiceRecord({
+        propertyId: anchorPropertyId,
+        module: 'income',
+        status: 'payment-settings',
+        title: 'Organization Payment Settings',
+        effectiveAt: new Date().toISOString(),
+        data: { settings },
+      });
+      refreshPortfolio(hydratePortfolio);
+    },
+    [properties, hydratePortfolio]
+  );
+
+  const addSalesEmployee = useCallback(
+    async (input: { name: string; email: string; contactNumber: string }) => {
+      const employee: SalesEmployeeRecord = {
+        id: `SALES-${Date.now()}`,
+        name: input.name.trim(),
+        email: input.email.trim(),
+        contactNumber: input.contactNumber.trim(),
+        createdAt: new Date().toISOString(),
+      };
+      setSalesEmployees((prev) => [employee, ...prev]);
+      const anchorPropertyId = properties[0]?.id;
+      if (anchorPropertyId) {
+        await createServiceRecord({
+          propertyId: anchorPropertyId,
+          module: 'income',
+          status: 'sales-employee',
+          title: `Sales Employee · ${employee.name}`,
+          effectiveAt: employee.createdAt,
+          data: { employee },
+        });
+        refreshPortfolio(hydratePortfolio);
+      }
+    },
+    [properties, hydratePortfolio]
+  );
+
+  const recordLandSale = useCallback(
+    async (input: {
+      landId: string;
+      salesEmployeeId?: string | null;
+      buyerName: string;
+      salePrice: number;
+      saleDate: string;
+    }) => {
+      const land = landAssets.find((l) => l.id === input.landId);
+      setLandAssets((prev) =>
+        prev.map((l) =>
+          l.id === input.landId
+            ? {
+                ...l,
+                saleStatus: 'Sold',
+                assignedSalesEmployeeId: input.salesEmployeeId ?? l.assignedSalesEmployeeId ?? null,
+                buyerName: input.buyerName.trim(),
+                salePrice: Number(input.salePrice),
+                saleDate: input.saleDate,
+              }
+            : l
+        )
+      );
+      if (land) {
+        setServices((prev) => ({
+          ...prev,
+          incomeRecords: [
+            {
+              id: `INC-LAND-${land.id}`,
+              propertyId: land.linkedPropertyId ?? properties[0]?.id ?? '',
+              subPropertyId: null,
+              category: 'sale',
+              title: `Land Sale · ${land.name} (${input.buyerName.trim()})`,
+              amount: Number(input.salePrice),
+              recordedDate: input.saleDate,
+              referenceCode: land.surveyOrPlotNumber,
+              status: 'Received',
+            },
+            ...prev.incomeRecords.filter((i) => i.id !== `INC-LAND-${land.id}`),
+          ],
+        }));
+      }
+      const anchorPropertyId = land?.linkedPropertyId ?? properties[0]?.id;
+      if (anchorPropertyId) {
+        await createServiceRecord({
+          propertyId: anchorPropertyId,
+          module: 'income',
+          status: 'land-sale',
+          title: `Land Sale · ${land?.name ?? input.landId}`,
+          amountPaise: Math.round(Number(input.salePrice) * 100),
+          effectiveAt: new Date(input.saleDate).toISOString(),
+          data: {
+            sale: {
+              landId: input.landId,
+              saleStatus: 'Sold',
+              assignedSalesEmployeeId: input.salesEmployeeId ?? land?.assignedSalesEmployeeId ?? null,
+              buyerName: input.buyerName.trim(),
+              salePrice: Number(input.salePrice),
+              saleDate: input.saleDate,
+            },
+          },
+        });
+        refreshPortfolio(hydratePortfolio);
+      }
+    },
+    [landAssets, properties, hydratePortfolio]
+  );
+
   const value = useMemo<JasujaStoreContextValue>(
     () => ({
       organization: JASUJA_ORGANIZATION,
@@ -1947,6 +2186,11 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       updateSupportTicketStatus,
       viewedTicketIds,
       markTicketViewed,
+      paymentSettings,
+      savePaymentSettings,
+      salesEmployees,
+      addSalesEmployee,
+      recordLandSale,
     }),
     [
       users,
@@ -1999,6 +2243,11 @@ export function JasujaStoreProvider({ children }: { children: React.ReactNode })
       updateSupportTicketStatus,
       viewedTicketIds,
       markTicketViewed,
+      paymentSettings,
+      savePaymentSettings,
+      salesEmployees,
+      addSalesEmployee,
+      recordLandSale,
     ]
   );
 
